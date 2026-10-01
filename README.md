@@ -54,6 +54,12 @@ the configured Beldex network, canonically base58-encoded with a valid checksum
 release builder pays standard addresses only. The burn cannot be undone, so this is
 checked before it rather than discovered off-chain afterwards.
 
+For the same reason a burn must be one a release can pay: more than `redemptionFee`, so
+the recipient receives something, and at most `NATIVE_RELEASE_MAX` (50,000 BDX, beldexd's
+`GATEWAY_RELEASE_PER_TX_MAX`), above which consensus refuses the withdrawal. The fee is
+declared on the contract and the signers read it from there, so the contract and the
+releases agree on what each burn pays out.
+
 ## Operational notes
 
 - **Configure the Beldex network before redemption.** `configureBeldexNetwork(0|1|2)`
@@ -61,6 +67,10 @@ checked before it rather than discovered off-chain afterwards.
   `RedemptionNotConfigured` until it is called. It is not an `initialize` argument, so an
   upgraded proxy adopts it the same way: governance schedules the call through the
   timelock after the upgrade. `devnet/01-deploy.sh` sets it directly.
+- **Configure the redemption fee the same way.** `configureRedemptionFee(fee)` is
+  admin-only and one-shot, and redemption is refused until it is set. Signers price every
+  pending burn with it, so changing it means a reviewed upgrade coordinated with the
+  signers, not a setter. Choose it to cover the native relay fee of a release.
 
 - **`admin` must be a `TimelockController` + multisig**, never an EOA, never a committee
   signer. It manages the signer set, pause, caps, and upgrades — it can stop the bleeding

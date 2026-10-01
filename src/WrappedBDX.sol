@@ -62,6 +62,11 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     uint8 public constant BELDEX_TESTNET = 1;
     uint8 public constant BELDEX_DEVNET = 2;
 
+    /// @notice The most one release may debit from the gateway, fee included: beldexd's
+    ///         `GATEWAY_RELEASE_PER_TX_MAX`. Consensus refuses a larger withdrawal, so a
+    ///         larger burn could never be paid out.
+    uint256 public constant NATIVE_RELEASE_MAX = 50_000 * 1e9;
+
     // --- Committee mint authority ----------------------------------------------------
     /// @notice The active `Pevm` committee key that authorizes mints and signs rotations.
     address public currentSigner;
@@ -129,6 +134,12 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     uint8 public beldexNetwork;
     bool public beldexNetworkConfigured;
 
+    /// @notice The native fee every release pays out of the burned amount; the user
+    ///         receives `amount - redemptionFee`. Signers read it from here and build and
+    ///         verify releases with exactly this fee, so a burn the contract accepts is one
+    ///         they will pay. Set once by `configureRedemptionFee`; 0 means not yet set.
+    uint256 public redemptionFee;
+
     // --- Events ----------------------------------------------------------------------
     event Minted(
         address indexed to, uint256 amount, bytes32 indexed beldexTxid, uint32 outputIndex
@@ -144,6 +155,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     event CapsSet(uint256 windowMintCap, uint256 perTxMax);
     event MinRedeemAmountSet(uint256 minRedeemAmount);
     event BeldexNetworkConfigured(uint8 network);
+    event RedemptionFeeConfigured(uint256 fee);
     event BondBackingCapLimitSet(uint256 bondBackingCapLimit);
     event AdminTransferStarted(address indexed currentAdmin, address indexed pendingAdmin);
     event AdminTransferred(address indexed previousAdmin, address indexed newAdmin);
@@ -171,6 +183,8 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     error RedemptionNotConfigured();
     error BadNetwork();
     error AlreadyConfigured();
+    error AboveNativeReleaseMax();
+    error BadFee();
     error ZeroAmount();
 
     modifier onlyAdmin() {
@@ -292,11 +306,13 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     ///         bound by `perTxMax` and check the address fully. Emits the exact event the
     ///         E.2 watcher decodes.
     function redeemToNative(uint256 amount, string calldata beldexAddress) external whenNotPaused {
-        if (!beldexNetworkConfigured) revert RedemptionNotConfigured();
+        if (!beldexNetworkConfigured || redemptionFee == 0) revert RedemptionNotConfigured();
         if (amount == 0) revert ZeroAmount();
         // Checked before `_burn`: a release refused later would leave the user with
-        // neither the wBDX nor the BDX.
-        if (amount < minRedeemAmount) revert BelowMinRedeem();
+        // neither the wBDX nor the BDX. A burn at or below the fee would pay nothing, and
+        // one above the native maximum is a withdrawal consensus refuses.
+        if (amount < minRedeemAmount || amount <= redemptionFee) revert BelowMinRedeem();
+        if (amount > NATIVE_RELEASE_MAX) revert AboveNativeReleaseMax();
         if (amount > perTxMax) revert PerTxCap();
         bytes memory addr = bytes(beldexAddress);
         // Same reason: the burn cannot be undone, so an address no release could ever pay
@@ -617,6 +633,16 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         emit BeldexNetworkConfigured(network);
     }
 
+    /// @notice Set the native fee releases pay. Once only: signers price every pending
+    ///         burn with it, so changing it under them needs a coordinated upgrade, not a
+    ///         setter. Redemption is refused until this is set.
+    function configureRedemptionFee(uint256 fee) external onlyAdmin {
+        if (redemptionFee != 0) revert AlreadyConfigured();
+        if (fee == 0 || fee >= NATIVE_RELEASE_MAX) revert BadFee();
+        redemptionFee = fee;
+        emit RedemptionFeeConfigured(fee);
+    }
+
     /// @notice Set the redemption floor. 0 disables it.
     function setMinRedeemAmount(uint256 newMin) external onlyAdmin {
         minRedeemAmount = newMin;
@@ -641,9 +667,9 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     function _authorizeUpgrade(address) internal override onlyAdmin { }
 
     /// @dev Storage gap for future upgrades (this contract's own vars only; OZ v5 bases
-    ///      use ERC-7201 namespaced storage and need no gap). Reduced 40 -> 35: every new
+    ///      use ERC-7201 namespaced storage and need no gap). Reduced 40 -> 34: every new
     ///      variable was appended, `rotationNonce` packed into `admin`'s spare bytes and
     ///      `beldexNetwork` with its flag into one slot, so every pre-existing slot keeps
     ///      its index.
-    uint256[35] private __gap;
+    uint256[34] private __gap;
 }

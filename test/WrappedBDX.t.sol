@@ -33,6 +33,7 @@ contract WrappedBDXTest is Test {
     uint256 internal constant BOND_LIMIT = 1_400_000 * COIN; // (t+1)*100k, §7-bis headroom
     uint256 internal constant EPOCH_SECONDS = 1 days;
     uint256 internal constant ROTATE_TIMELOCK = 2 days;
+    uint256 internal constant REDEMPTION_FEE = 25_000_000; // 0.025 BDX
 
     // Beldex addresses over one key pair. MAINNET_STD is a real address from the beldex
     // repo's tests; the rest re-encode its keys under each network's prefixes.
@@ -64,8 +65,10 @@ contract WrappedBDXTest is Test {
         );
         w = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
         uint8 mainnet = w.BELDEX_MAINNET();
-        vm.prank(admin);
+        vm.startPrank(admin);
         w.configureBeldexNetwork(mainnet);
+        w.configureRedemptionFee(REDEMPTION_FEE);
+        vm.stopPrank();
         vm.warp(10 * EPOCH_SECONDS + 123); // land mid-window, deterministic
     }
 
@@ -346,15 +349,112 @@ contract WrappedBDXTest is Test {
     }
 
     function test_Redeem_perTxMax_reverts() public {
-        // Fund alice past perTxMax with two cap-respecting mints (a single
-        // PER_TX_MAX+1 mint is itself rejected by the mint-side per-tx cap).
+        // A per-tx cap below the native release maximum, so it is the one that binds.
+        uint256 cap = 10_000 * COIN;
+        vm.prank(admin);
+        w.setCaps(WINDOW_CAP, cap);
+        // Fund alice past the cap with two cap-respecting mints (a single cap+1 mint is
+        // itself rejected by the mint-side per-tx cap).
         bytes32 t1 = keccak256("dep-redeem2a");
-        w.mint(alice, PER_TX_MAX, t1, 0, _mintSig(committeePk, alice, PER_TX_MAX, t1));
+        w.mint(alice, cap, t1, 0, _mintSig(committeePk, alice, cap, t1));
         bytes32 t2 = keccak256("dep-redeem2b");
         w.mint(alice, 2 * COIN, t2, 0, _mintSig(committeePk, alice, 2 * COIN, t2));
         vm.prank(alice);
         vm.expectRevert(WrappedBDX.PerTxCap.selector);
-        w.redeemToNative(PER_TX_MAX + 1, MAINNET_STD);
+        w.redeemToNative(cap + 1, MAINNET_STD);
+    }
+
+    function test_Redeem_aboveTheNativeReleaseMaxRevertsWithoutBurning() public {
+        // perTxMax (100,000 BDX) is above the native maximum, so the native bound binds.
+        uint256 max = w.NATIVE_RELEASE_MAX();
+        assertEq(max, 50_000 * COIN);
+        bytes32 t1 = keccak256("dep-native-max");
+        w.mint(alice, max + 1, t1, 0, _mintSig(committeePk, alice, max + 1, t1));
+
+        vm.prank(alice);
+        vm.expectRevert(WrappedBDX.AboveNativeReleaseMax.selector);
+        w.redeemToNative(max + 1, MAINNET_STD);
+        assertEq(w.balanceOf(alice), max + 1, "nothing burned");
+
+        // Exactly the native maximum is a withdrawal consensus accepts.
+        vm.prank(alice);
+        w.redeemToNative(max, MAINNET_STD);
+        assertEq(w.balanceOf(alice), 1);
+    }
+
+    function test_Redeem_mustPayMoreThanTheFee() public {
+        bytes32 t1 = keccak256("dep-fee");
+        w.mint(alice, 1 * COIN, t1, 0, _mintSig(committeePk, alice, 1 * COIN, t1));
+
+        // At or below the fee the release would pay the recipient nothing.
+        uint256[2] memory unpaid = [REDEMPTION_FEE, REDEMPTION_FEE - 1];
+        for (uint256 i = 0; i < unpaid.length; ++i) {
+            vm.prank(alice);
+            vm.expectRevert(WrappedBDX.BelowMinRedeem.selector);
+            w.redeemToNative(unpaid[i], MAINNET_STD);
+        }
+        assertEq(w.balanceOf(alice), 1 * COIN, "nothing burned");
+
+        vm.prank(alice);
+        w.redeemToNative(REDEMPTION_FEE + 1, MAINNET_STD);
+        assertEq(w.balanceOf(alice), 1 * COIN - REDEMPTION_FEE - 1);
+    }
+
+    function test_RedemptionFee_isAdminOnlyOneShotAndBounded() public {
+        WrappedBDX impl = new WrappedBDX();
+        bytes memory init = abi.encodeCall(
+            WrappedBDX.initialize,
+            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
+        );
+        WrappedBDX fresh = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
+        uint256 max = fresh.NATIVE_RELEASE_MAX();
+        bytes32 txid = keccak256("dep-fee-gate");
+        fresh.mint(
+            alice,
+            5 * COIN,
+            txid,
+            0,
+            _sign(
+                committeePk,
+                keccak256(
+                    abi.encode(
+                        fresh.MINT_TAG(),
+                        block.chainid,
+                        address(fresh),
+                        alice,
+                        5 * COIN,
+                        txid,
+                        uint32(0)
+                    )
+                )
+            )
+        );
+        vm.prank(admin);
+        fresh.configureBeldexNetwork(0);
+
+        // Network set, fee not: still refused.
+        vm.prank(alice);
+        vm.expectRevert(WrappedBDX.RedemptionNotConfigured.selector);
+        fresh.redeemToNative(1 * COIN, MAINNET_STD);
+
+        vm.prank(address(0xBAD));
+        vm.expectRevert(WrappedBDX.NotAdmin.selector);
+        fresh.configureRedemptionFee(REDEMPTION_FEE);
+        vm.startPrank(admin);
+        vm.expectRevert(WrappedBDX.BadFee.selector);
+        fresh.configureRedemptionFee(0);
+        vm.expectRevert(WrappedBDX.BadFee.selector);
+        fresh.configureRedemptionFee(max);
+        fresh.configureRedemptionFee(REDEMPTION_FEE);
+        // Once only: signers price pending burns with it.
+        vm.expectRevert(WrappedBDX.AlreadyConfigured.selector);
+        fresh.configureRedemptionFee(REDEMPTION_FEE + 1);
+        vm.stopPrank();
+        assertEq(fresh.redemptionFee(), REDEMPTION_FEE);
+
+        vm.prank(alice);
+        fresh.redeemToNative(1 * COIN, MAINNET_STD);
+        assertEq(fresh.balanceOf(alice), 4 * COIN);
     }
 
     function test_Redeem_emptyAddress_reverts() public {
@@ -376,8 +476,10 @@ contract WrappedBDXTest is Test {
             (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
         );
         p = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
-        vm.prank(admin);
+        vm.startPrank(admin);
         p.configureBeldexNetwork(network);
+        p.configureRedemptionFee(REDEMPTION_FEE);
+        vm.stopPrank();
     }
 
     /// Byte `i` of `s` replaced by `c`.
@@ -499,8 +601,10 @@ contract WrappedBDXTest is Test {
         vm.expectRevert(WrappedBDX.BadNetwork.selector);
         fresh.configureBeldexNetwork(3);
 
-        vm.prank(admin);
+        vm.startPrank(admin);
         fresh.configureBeldexNetwork(0);
+        fresh.configureRedemptionFee(REDEMPTION_FEE);
+        vm.stopPrank();
         vm.prank(alice);
         fresh.redeemToNative(1 * COIN, MAINNET_STD);
         assertEq(fresh.balanceOf(alice), 4 * COIN);

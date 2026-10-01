@@ -41,6 +41,7 @@ WINDOW_MINT_CAP="${WINDOW_MINT_CAP:-10000000000000}"       # 10,000 BDX / window
 BOND_BACKING_CAP_LIMIT="${BOND_BACKING_CAP_LIMIT:-100000000000000}"  # 100,000 BDX
 MIN_REDEEM_AMOUNT="${MIN_REDEEM_AMOUNT:-1000000}"          # 0.001 BDX - dust floor
 BELDEX_NETWORK="${BELDEX_NETWORK:-2}"                      # 0 mainnet, 1 testnet, 2 devnet (local-devnet runs --devnet)
+REDEMPTION_FEE="${REDEMPTION_FEE:-100000000}"              # 0.1 BDX - the fee local-devnet's signers charged
 EPOCH_SECONDS="${EPOCH_SECONDS:-86400}"
 ROTATE_TIMELOCK="${ROTATE_TIMELOCK:-3600}"
 TO="${TO:-$DEPLOYER}"
@@ -114,6 +115,13 @@ say "configure the Beldex network"
 cast send "$PROXY" 'configureBeldexNetwork(uint8)' "$BELDEX_NETWORK" \
   --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" >/dev/null
 echo "beldexNetwork: $BELDEX_NETWORK"
+
+# The fee every release pays. Signers read it from the contract, so this is the one place
+# it is set; a burn must exceed it.
+say "configure the redemption fee"
+cast send "$PROXY" 'configureRedemptionFee(uint256)' "$REDEMPTION_FEE" \
+  --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" >/dev/null
+echo "redemptionFee: $REDEMPTION_FEE"
 
 # ── 4. sanity-read the live state ────────────────────────────────────────────
 say "on-chain state"
