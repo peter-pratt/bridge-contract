@@ -57,6 +57,11 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
 
     uint8 private constant DECIMALS = 9;
 
+    /// @notice Beldex networks a redemption address can belong to (`beldexNetwork`).
+    uint8 public constant BELDEX_MAINNET = 0;
+    uint8 public constant BELDEX_TESTNET = 1;
+    uint8 public constant BELDEX_DEVNET = 2;
+
     // --- Committee mint authority ----------------------------------------------------
     /// @notice The active `Pevm` committee key that authorizes mints and signs rotations.
     address public currentSigner;
@@ -118,6 +123,12 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     ///         after the fact would destroy the tokens and pay nothing. 0 disables it.
     uint256 public minRedeemAmount;
 
+    /// @notice The Beldex network this deployment pays out on. A redemption address must
+    ///         be a standard address of this network. Set once by `configureBeldexNetwork`;
+    ///         redemption is refused until then, so no proxy burns against a default.
+    uint8 public beldexNetwork;
+    bool public beldexNetworkConfigured;
+
     // --- Events ----------------------------------------------------------------------
     event Minted(
         address indexed to, uint256 amount, bytes32 indexed beldexTxid, uint32 outputIndex
@@ -132,6 +143,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     event SignerRemoved(address indexed signer);
     event CapsSet(uint256 windowMintCap, uint256 perTxMax);
     event MinRedeemAmountSet(uint256 minRedeemAmount);
+    event BeldexNetworkConfigured(uint8 network);
     event BondBackingCapLimitSet(uint256 bondBackingCapLimit);
     event AdminTransferStarted(address indexed currentAdmin, address indexed pendingAdmin);
     event AdminTransferred(address indexed previousAdmin, address indexed newAdmin);
@@ -156,6 +168,9 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     error IncomingNotReady();
     error CapAboveBondBacking();
     error BadRedeemAddress();
+    error RedemptionNotConfigured();
+    error BadNetwork();
+    error AlreadyConfigured();
     error ZeroAmount();
 
     modifier onlyAdmin() {
@@ -274,21 +289,133 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     // =================================================================================
     /// @notice Burn `amount` wBDX and request a native BDX release to `beldexAddress`.
     ///         The L1 gateway (Phase A.3) enforces the release cap in consensus; here we
-    ///         only bound by `perTxMax` and shape-check the address (semantic validation
-    ///         is off-chain). Emits the exact event the E.2 watcher decodes.
+    ///         bound by `perTxMax` and check the address fully. Emits the exact event the
+    ///         E.2 watcher decodes.
     function redeemToNative(uint256 amount, string calldata beldexAddress) external whenNotPaused {
+        if (!beldexNetworkConfigured) revert RedemptionNotConfigured();
         if (amount == 0) revert ZeroAmount();
         // Checked before `_burn`: a release refused later would leave the user with
         // neither the wBDX nor the BDX.
         if (amount < minRedeemAmount) revert BelowMinRedeem();
         if (amount > perTxMax) revert PerTxCap();
         bytes memory addr = bytes(beldexAddress);
-        // Shape-only: reject empty and absurdly long. Burn is irreversible, so err on the
-        // permissive side — an unroutable-but-well-formed address is an off-chain concern.
-        if (addr.length == 0 || addr.length > 200) revert BadRedeemAddress();
+        // Same reason: the burn cannot be undone, so an address no release could ever pay
+        // must be refused here, not discovered off-chain after the tokens are gone.
+        if (!isRedeemableAddress(addr)) revert BadRedeemAddress();
 
         _burn(msg.sender, amount);
         emit RedeemToNative(msg.sender, amount, addr);
+    }
+
+    /// @notice Whether a release could pay `beldexAddress`: a standard address of this
+    ///         deployment's Beldex network, canonically base58-encoded, checksum intact.
+    ///
+    ///         Standard only, because that is all the release builder pays: the daemon
+    ///         refuses a subaddress outright and opens outputs against the standard keys.
+    ///         An integrated address would decode but its payment id would be dropped.
+    ///         The spend and view keys are not checked as curve points; no EVM precompile
+    ///         does ed25519 decompression.
+    function isRedeemableAddress(bytes memory beldexAddress) public view returns (bool) {
+        (bool ok, bytes memory raw) = _decodeCryptoNoteBase58(beldexAddress);
+        if (!ok) return false;
+
+        // varint(prefix) || spend(32) || view(32) || keccak checksum(4). Mainnet's 209
+        // takes two varint bytes (d1 01); testnet's 53 and devnet's 24 take one.
+        bool prefixOk;
+        if (beldexNetwork == BELDEX_MAINNET) {
+            prefixOk = raw.length == 70 && uint8(raw[0]) == 0xd1 && uint8(raw[1]) == 0x01;
+        } else if (beldexNetwork == BELDEX_TESTNET) {
+            prefixOk = raw.length == 69 && uint8(raw[0]) == 53;
+        } else if (beldexNetwork == BELDEX_DEVNET) {
+            prefixOk = raw.length == 69 && uint8(raw[0]) == 24;
+        }
+        if (!prefixOk) return false;
+
+        uint256 body = raw.length - 4;
+        bytes memory payload = new bytes(body);
+        for (uint256 i = 0; i < body; ++i) {
+            payload[i] = raw[i];
+        }
+        bytes32 checksum = keccak256(payload);
+        for (uint256 i = 0; i < 4; ++i) {
+            if (raw[body + i] != checksum[i]) return false;
+        }
+        return true;
+    }
+
+    /// @dev CryptoNote base58: each 8-byte block encodes to exactly 11 characters, and the
+    ///      final short block to a fixed size per length. Any other remainder, a character
+    ///      outside the alphabet, or a block value too large for its size is rejected, so
+    ///      every byte string has at most one accepted encoding.
+    function _decodeCryptoNoteBase58(bytes memory encoded)
+        internal
+        pure
+        returns (bool ok, bytes memory decoded)
+    {
+        uint256 fullBlocks = encoded.length / 11;
+        uint256 rem = encoded.length % 11;
+        uint256 lastSize;
+        if (rem == 0) lastSize = 0;
+        else if (rem == 2) lastSize = 1;
+        else if (rem == 3) lastSize = 2;
+        else if (rem == 5) lastSize = 3;
+        else if (rem == 6) lastSize = 4;
+        else if (rem == 7) lastSize = 5;
+        else if (rem == 9) lastSize = 6;
+        else if (rem == 10) lastSize = 7;
+        else return (false, decoded);
+
+        decoded = new bytes(fullBlocks * 8 + lastSize);
+        for (uint256 b = 0; b < fullBlocks; ++b) {
+            if (!_decodeBase58Block(encoded, b * 11, 11, decoded, b * 8, 8)) {
+                return (false, decoded);
+            }
+        }
+        if (
+            rem != 0
+                && !_decodeBase58Block(
+                    encoded, fullBlocks * 11, rem, decoded, fullBlocks * 8, lastSize
+                )
+        ) {
+            return (false, decoded);
+        }
+        return (true, decoded);
+    }
+
+    function _decodeBase58Block(
+        bytes memory encoded,
+        uint256 inAt,
+        uint256 inLen,
+        bytes memory decoded,
+        uint256 outAt,
+        uint256 outLen
+    ) internal pure returns (bool) {
+        uint256 value;
+        for (uint256 i = 0; i < inLen; ++i) {
+            (bool valid, uint8 digit) = _base58Digit(uint8(encoded[inAt + i]));
+            if (!valid) return false;
+            value = value * 58 + digit;
+        }
+        // At most 11 digits, so `value` < 58^11 and cannot overflow; it must still fit in
+        // `outLen` bytes (2^64 for a full block).
+        if (value >> (outLen * 8) != 0) return false;
+        for (uint256 i = outLen; i > 0; --i) {
+            // Truncation is the point: take the low byte, then shift it out.
+            // forge-lint: disable-next-line(unsafe-typecast)
+            decoded[outAt + i - 1] = bytes1(uint8(value));
+            value >>= 8;
+        }
+        return true;
+    }
+
+    function _base58Digit(uint8 c) internal pure returns (bool, uint8) {
+        if (c >= 0x31 && c <= 0x39) return (true, c - 0x31); // 1-9
+        if (c >= 0x41 && c <= 0x48) return (true, c - 0x38); // A-H
+        if (c >= 0x4a && c <= 0x4e) return (true, c - 0x39); // J-N
+        if (c >= 0x50 && c <= 0x5a) return (true, c - 0x3a); // P-Z
+        if (c >= 0x61 && c <= 0x6b) return (true, c - 0x40); // a-k
+        if (c >= 0x6d && c <= 0x7a) return (true, c - 0x41); // m-z
+        return (false, 0);
     }
 
     // =================================================================================
@@ -479,6 +606,17 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     /// @notice Nominate a new admin. The transfer only completes when `newAdmin` calls
     ///         `acceptAdmin`, so a mistyped or uncontrolled destination cannot strand
     ///         governance (pause, veto, break-glass and upgrade authority).
+    /// @notice Name the Beldex network redemption addresses must belong to. Once only: a
+    ///         later change would make pending burns' addresses unpayable. Redemption is
+    ///         refused until this is set.
+    function configureBeldexNetwork(uint8 network) external onlyAdmin {
+        if (beldexNetworkConfigured) revert AlreadyConfigured();
+        if (network > BELDEX_DEVNET) revert BadNetwork();
+        beldexNetwork = network;
+        beldexNetworkConfigured = true;
+        emit BeldexNetworkConfigured(network);
+    }
+
     /// @notice Set the redemption floor. 0 disables it.
     function setMinRedeemAmount(uint256 newMin) external onlyAdmin {
         minRedeemAmount = newMin;
@@ -503,8 +641,9 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     function _authorizeUpgrade(address) internal override onlyAdmin { }
 
     /// @dev Storage gap for future upgrades (this contract's own vars only; OZ v5 bases
-    ///      use ERC-7201 namespaced storage and need no gap). Reduced 40 -> 36: every new
-    ///      variable was appended and `rotationNonce` packed into `admin`'s spare bytes,
-    ///      so every pre-existing slot keeps its index.
-    uint256[36] private __gap;
+    ///      use ERC-7201 namespaced storage and need no gap). Reduced 40 -> 35: every new
+    ///      variable was appended, `rotationNonce` packed into `admin`'s spare bytes and
+    ///      `beldexNetwork` with its flag into one slot, so every pre-existing slot keeps
+    ///      its index.
+    uint256[35] private __gap;
 }

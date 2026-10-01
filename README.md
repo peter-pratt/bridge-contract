@@ -48,7 +48,19 @@ Likewise `redeemToNative` emits `RedeemToNative(address indexed from, uint256 am
 bytes beldexAddress)` — the exact event `evm_watcher.rs` decodes (`from` indexed;
 `abi.encode(amount, beldexAddress)` in the data).
 
+`redeemToNative` burns only for an address a release could pay: a standard address of
+the configured Beldex network, canonically base58-encoded with a valid checksum
+(`isRedeemableAddress`). Subaddresses and integrated addresses are refused because the
+release builder pays standard addresses only. The burn cannot be undone, so this is
+checked before it rather than discovered off-chain afterwards.
+
 ## Operational notes
+
+- **Configure the Beldex network before redemption.** `configureBeldexNetwork(0|1|2)`
+  (mainnet, testnet, devnet) is admin-only and one-shot; `redeemToNative` reverts with
+  `RedemptionNotConfigured` until it is called. It is not an `initialize` argument, so an
+  upgraded proxy adopts it the same way: governance schedules the call through the
+  timelock after the upgrade. `devnet/01-deploy.sh` sets it directly.
 
 - **`admin` must be a `TimelockController` + multisig**, never an EOA, never a committee
   signer. It manages the signer set, pause, caps, and upgrades — it can stop the bleeding

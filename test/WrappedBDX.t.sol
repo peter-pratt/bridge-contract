@@ -34,6 +34,27 @@ contract WrappedBDXTest is Test {
     uint256 internal constant EPOCH_SECONDS = 1 days;
     uint256 internal constant ROTATE_TIMELOCK = 2 days;
 
+    // Beldex addresses over one key pair. MAINNET_STD is a real address from the beldex
+    // repo's tests; the rest re-encode its keys under each network's prefixes.
+    string internal constant MAINNET_STD =
+        "bxda4NxJymoYHRNRh7FjmDCZ912cFsKH7QjJprjNRyXY5Wh2unz1aKq1PPnxKyQBMu5ForNfRkioDGNSi7mqwpnr1KYXQRHfK";
+    string internal constant MAINNET_SUB =
+        "8ALpqR18pLz2GCHiifYeXn4KPNFrUStKNeDG88YR9vhwikAFP6NWqN9ECZS5SgmQG8KsmwYPdDtjCf66Lfu8QYnG7riArTk";
+    string internal constant MAINNET_INT =
+        "4KDMWrAnqC62GCHiifYeXn4KPNFrUStKNeDG88YR9vhwikAFP6NWqN9ECZS5SgmQG8KsmwYPdDtjCf66Lfu8QYnGB35NLYUCx291tBDssG";
+    string internal constant TESTNET_STD =
+        "A14DzJ1ZWHg2GCHiifYeXn4KPNFrUStKNeDG88YR9vhwikAFP6NWqN9ECZS5SgmQG8KsmwYPdDtjCf66Lfu8QYnG7mgzt8m";
+    string internal constant TESTNET_SUB =
+        "Bg4x8NCVaxr2GCHiifYeXn4KPNFrUStKNeDG88YR9vhwikAFP6NWqN9ECZS5SgmQG8KsmwYPdDtjCf66Lfu8QYnG7musC1D";
+    string internal constant TESTNET_INT =
+        "AAku16q47ZC2GCHiifYeXn4KPNFrUStKNeDG88YR9vhwikAFP6NWqN9ECZS5SgmQG8KsmwYPdDtjCf66Lfu8QYnGB35NLYUCx291pdC5n9";
+    string internal constant DEVNET_STD =
+        "59iiatGFsXg2GCHiifYeXn4KPNFrUStKNeDG88YR9vhwikAFP6NWqN9ECZS5SgmQG8KsmwYPdDtjCf66Lfu8QYnG7mrXNR6";
+    string internal constant DEVNET_SUB =
+        "7A8nka6BAjt2GCHiifYeXn4KPNFrUStKNeDG88YR9vhwikAFP6NWqN9ECZS5SgmQG8KsmwYPdDtjCf66Lfu8QYnG7spZPzS";
+    string internal constant DEVNET_INT =
+        "5KRPbh5kUoC2GCHiifYeXn4KPNFrUStKNeDG88YR9vhwikAFP6NWqN9ECZS5SgmQG8KsmwYPdDtjCf66Lfu8QYnGB35NLYUCx291rgBZXZ";
+
     function setUp() public {
         committee = vm.addr(committeePk);
         WrappedBDX impl = new WrappedBDX();
@@ -42,6 +63,9 @@ contract WrappedBDXTest is Test {
             (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
         );
         w = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
+        uint8 mainnet = w.BELDEX_MAINNET();
+        vm.prank(admin);
+        w.configureBeldexNetwork(mainnet);
         vm.warp(10 * EPOCH_SECONDS + 123); // land mid-window, deterministic
     }
 
@@ -311,8 +335,7 @@ contract WrappedBDXTest is Test {
         uint256 amt = 5_000 * COIN;
         w.mint(alice, amt, txid, 0, _mintSig(committeePk, alice, amt, txid));
 
-        string memory bdxAddr =
-            "bxABCDEFdeadbeef00112233445566778899aabbccddeeff00112233445566778899";
+        string memory bdxAddr = MAINNET_STD;
         vm.expectEmit(true, false, false, true, address(w));
         emit RedeemToNative(alice, 2_000 * COIN, bytes(bdxAddr));
         vm.prank(alice);
@@ -331,7 +354,7 @@ contract WrappedBDXTest is Test {
         w.mint(alice, 2 * COIN, t2, 0, _mintSig(committeePk, alice, 2 * COIN, t2));
         vm.prank(alice);
         vm.expectRevert(WrappedBDX.PerTxCap.selector);
-        w.redeemToNative(PER_TX_MAX + 1, "bxSomeAddress");
+        w.redeemToNative(PER_TX_MAX + 1, MAINNET_STD);
     }
 
     function test_Redeem_emptyAddress_reverts() public {
@@ -340,6 +363,152 @@ contract WrappedBDXTest is Test {
         vm.prank(alice);
         vm.expectRevert(WrappedBDX.BadRedeemAddress.selector);
         w.redeemToNative(1 * COIN, "");
+    }
+
+    // =================================================================================
+    // Redemption address — refused before the burn unless a release could pay it.
+    // =================================================================================
+
+    function _proxyOn(uint8 network) internal returns (WrappedBDX p) {
+        WrappedBDX impl = new WrappedBDX();
+        bytes memory init = abi.encodeCall(
+            WrappedBDX.initialize,
+            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
+        );
+        p = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
+        vm.prank(admin);
+        p.configureBeldexNetwork(network);
+    }
+
+    /// Byte `i` of `s` replaced by `c`.
+    function _with(string memory s, uint256 i, bytes1 c) internal pure returns (string memory) {
+        bytes memory b = bytes(s);
+        b[i] = c;
+        return string(b);
+    }
+
+    function test_RedeemAddress_acceptsOnlyStandardAddressesOfItsNetwork() public {
+        WrappedBDX main = w;
+        WrappedBDX test = _proxyOn(1);
+        WrappedBDX dev = _proxyOn(2);
+        assertTrue(main.isRedeemableAddress(bytes(MAINNET_STD)));
+        assertTrue(test.isRedeemableAddress(bytes(TESTNET_STD)));
+        assertTrue(dev.isRedeemableAddress(bytes(DEVNET_STD)));
+
+        // The release builder pays standard addresses only.
+        string[6] memory unsupported =
+            [MAINNET_SUB, MAINNET_INT, TESTNET_SUB, TESTNET_INT, DEVNET_SUB, DEVNET_INT];
+        for (uint256 i = 0; i < unsupported.length; ++i) {
+            bytes memory a = bytes(unsupported[i]);
+            assertFalse(main.isRedeemableAddress(a));
+            assertFalse(test.isRedeemableAddress(a));
+            assertFalse(dev.isRedeemableAddress(a));
+        }
+        // Another network's standard address.
+        assertFalse(main.isRedeemableAddress(bytes(TESTNET_STD)));
+        assertFalse(main.isRedeemableAddress(bytes(DEVNET_STD)));
+        assertFalse(test.isRedeemableAddress(bytes(MAINNET_STD)));
+        assertFalse(test.isRedeemableAddress(bytes(DEVNET_STD)));
+        assertFalse(dev.isRedeemableAddress(bytes(MAINNET_STD)));
+        assertFalse(dev.isRedeemableAddress(bytes(TESTNET_STD)));
+    }
+
+    function test_RedeemAddress_rejectsMalformedEncodings() public view {
+        bytes memory good = bytes(MAINNET_STD);
+        assertTrue(w.isRedeemableAddress(good));
+
+        // A one-character typo breaks the checksum.
+        assertFalse(
+            w.isRedeemableAddress(
+                bytes(_with(MAINNET_STD, 40, good[40] == "a" ? bytes1("b") : bytes1("a")))
+            )
+        );
+        assertFalse(
+            w.isRedeemableAddress(
+                bytes(_with(MAINNET_STD, 96, good[96] == "a" ? bytes1("b") : bytes1("a")))
+            )
+        );
+        // Characters outside base58.
+        assertFalse(w.isRedeemableAddress(bytes(_with(MAINNET_STD, 10, "0"))));
+        assertFalse(w.isRedeemableAddress(bytes(_with(MAINNET_STD, 10, "O"))));
+        assertFalse(w.isRedeemableAddress(bytes(_with(MAINNET_STD, 10, "I"))));
+        assertFalse(w.isRedeemableAddress(bytes(_with(MAINNET_STD, 10, "l"))));
+        // A full block whose value does not fit 8 bytes (58^11 - 1 > 2^64).
+        assertFalse(w.isRedeemableAddress(bytes(string.concat("zzzzzzzzzzz", MAINNET_STD))));
+        // Lengths that are not a canonical encoding, or not an address.
+        assertFalse(w.isRedeemableAddress(bytes("")));
+        assertFalse(w.isRedeemableAddress(bytes("bxABC")));
+        assertFalse(w.isRedeemableAddress(bytes(string.concat(MAINNET_STD, "1"))));
+        bytes memory short = new bytes(good.length - 1);
+        for (uint256 i = 0; i < short.length; ++i) {
+            short[i] = good[i];
+        }
+        assertFalse(w.isRedeemableAddress(short));
+    }
+
+    function test_Redeem_badAddressRevertsWithoutBurningOrEmitting() public {
+        bytes32 txid = keccak256("dep-bad-addr");
+        w.mint(alice, 10 * COIN, txid, 0, _mintSig(committeePk, alice, 10 * COIN, txid));
+        uint256 supply = w.totalSupply();
+
+        string[4] memory bad = [MAINNET_SUB, MAINNET_INT, TESTNET_STD, "bxSomeAddress"];
+        for (uint256 i = 0; i < bad.length; ++i) {
+            vm.recordLogs();
+            vm.prank(alice);
+            vm.expectRevert(WrappedBDX.BadRedeemAddress.selector);
+            w.redeemToNative(1 * COIN, bad[i]);
+            assertEq(vm.getRecordedLogs().length, 0);
+        }
+        assertEq(w.balanceOf(alice), 10 * COIN, "nothing burned");
+        assertEq(w.totalSupply(), supply);
+    }
+
+    function test_Redeem_refusedUntilTheNetworkIsConfigured() public {
+        WrappedBDX impl = new WrappedBDX();
+        bytes memory init = abi.encodeCall(
+            WrappedBDX.initialize,
+            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
+        );
+        WrappedBDX fresh = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
+        bytes32 txid = keccak256("dep-unconfigured");
+        bytes memory sig = _sign(
+            committeePk,
+            keccak256(
+                abi.encode(
+                    fresh.MINT_TAG(),
+                    block.chainid,
+                    address(fresh),
+                    alice,
+                    5 * COIN,
+                    txid,
+                    uint32(0)
+                )
+            )
+        );
+        fresh.mint(alice, 5 * COIN, txid, 0, sig);
+
+        // An unconfigured proxy would otherwise check against the zero value, mainnet.
+        vm.prank(alice);
+        vm.expectRevert(WrappedBDX.RedemptionNotConfigured.selector);
+        fresh.redeemToNative(1 * COIN, MAINNET_STD);
+
+        vm.prank(address(0xBAD));
+        vm.expectRevert(WrappedBDX.NotAdmin.selector);
+        fresh.configureBeldexNetwork(0);
+        vm.prank(admin);
+        vm.expectRevert(WrappedBDX.BadNetwork.selector);
+        fresh.configureBeldexNetwork(3);
+
+        vm.prank(admin);
+        fresh.configureBeldexNetwork(0);
+        vm.prank(alice);
+        fresh.redeemToNative(1 * COIN, MAINNET_STD);
+        assertEq(fresh.balanceOf(alice), 4 * COIN);
+
+        // Once only: a later change would strand pending burns' addresses.
+        vm.prank(admin);
+        vm.expectRevert(WrappedBDX.AlreadyConfigured.selector);
+        fresh.configureBeldexNetwork(1);
     }
 
     // =================================================================================
@@ -430,12 +599,12 @@ contract WrappedBDXTest is Test {
         uint256 before = w.balanceOf(alice);
         vm.prank(alice);
         vm.expectRevert(WrappedBDX.BelowMinRedeem.selector);
-        w.redeemToNative(1, "bxABC");
+        w.redeemToNative(1, MAINNET_STD);
         assertEq(w.balanceOf(alice), before, "dust redeem must not burn");
 
         // At or above the floor it still works.
         vm.prank(alice);
-        w.redeemToNative(1 * COIN, "bxABC");
+        w.redeemToNative(1 * COIN, MAINNET_STD);
         assertEq(w.balanceOf(alice), before - 1 * COIN);
     }
 
