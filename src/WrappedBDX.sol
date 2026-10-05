@@ -182,6 +182,10 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     error PerTxCap();
     error WindowCap();
     error StaleEpoch();
+    error EpochNotNext();
+    error RotationAlreadyPending();
+    error BadSignerAddress();
+    error AdminIsSigner();
     error NoPendingRotation();
     error RotationNotReady();
     error RotationIsVetoed();
@@ -236,6 +240,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         if (admin_ == address(0) || initialSigner == address(0)) {
             revert ZeroAddress();
         }
+        if (initialSigner == admin_) revert BadSignerAddress();
         require(epochSeconds_ > 0, "epochSeconds=0");
         require(windowMintCap_ <= bondBackingCapLimit_, "cap>bond");
         require(perTxMax_ <= windowMintCap_, "perTx>window");
@@ -470,8 +475,12 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         uint256 deadline,
         bytes calldata outgoingSig
     ) external whenNotPaused {
-        if (newKeyEpoch <= keyEpoch) revert StaleEpoch();
-        if (newSigner == address(0)) revert ZeroAddress();
+        _checkNextKey(newSigner, newKeyEpoch);
+        // A staged hand-off is never replaced. Overwriting it would restart the challenge
+        // window (so the outgoing key could stall its own retirement indefinitely) or swap
+        // the incoming signer after watchers checked it. A rotation that cannot activate
+        // is cancelled with `vetoRotation` first.
+        if (pendingActivateAt != 0) revert RotationAlreadyPending();
         // forge-lint: disable-next-line(block-timestamp)
         if (block.timestamp > deadline) revert RotationAuthorizationExpired();
         // Single-use: a relayed proposal cannot be replayed, so it can neither revive a
@@ -497,6 +506,23 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         // must be reset or the first veto would block every later rotation forever.
         rotationVetoed = false;
         emit RotationProposed(newSigner, newKeyEpoch, pendingActivateAt);
+    }
+
+    /// @dev Rules every new mint key obeys, whichever path installs it.
+    ///
+    ///      The epoch moves by exactly one. Beldex consensus counts hand-overs by key epoch
+    ///      (a departing bridge seat's bond waits for two past the epoch it left at), so a
+    ///      jump would let one hand-over count as several and release a bond while the
+    ///      seat's share of the live key still signs.
+    ///
+    ///      The key is never the admin or the guardian. Mint authority and governance stay
+    ///      separate — that separation is why the admin cannot mint — and a signer that is
+    ///      also the guardian could veto its own replacement.
+    function _checkNextKey(address newSigner, uint64 newKeyEpoch) internal view {
+        if (newSigner == address(0)) revert ZeroAddress();
+        if (newKeyEpoch <= keyEpoch) revert StaleEpoch();
+        if (newKeyEpoch != keyEpoch + 1) revert EpochNotNext();
+        if (newSigner == admin || newSigner == guardian) revert BadSignerAddress();
     }
 
     /// @dev Identity of a rotation proposal, for the veto ledger.
@@ -580,8 +606,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     ///         `BreakGlassSignerSet` is retained so the *provenance* (governance override
     ///         vs. self-authorized hand-off) stays visible on-chain for audit/telemetry.
     function breakGlassSetSigner(address newSigner, uint64 newKeyEpoch) external onlyAdmin {
-        if (newSigner == address(0)) revert ZeroAddress();
-        if (newKeyEpoch <= keyEpoch) revert StaleEpoch();
+        _checkNextKey(newSigner, newKeyEpoch);
         currentSigner = newSigner;
         keyEpoch = newKeyEpoch;
         delete pendingSigner;
@@ -674,6 +699,8 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
 
     function transferAdmin(address newAdmin) external onlyAdmin {
         if (newAdmin == address(0)) revert ZeroAddress();
+        // Governance never passes to a mint key: the admin could then mint.
+        if (newAdmin == currentSigner || newAdmin == pendingSigner) revert AdminIsSigner();
         pendingAdmin = newAdmin;
         emit AdminTransferStarted(admin, newAdmin);
     }
@@ -687,10 +714,15 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     }
 
     /// @notice Name the guardian, or remove it with address(0). Neither the admin nor the
-    ///         live mint key may hold it: the admin already has both powers, and a signer
-    ///         that could veto could block its own replacement.
+    ///         live or incoming mint key may hold it: the admin already has both powers,
+    ///         and a signer that could veto could block its own replacement.
     function setGuardian(address newGuardian) external onlyAdmin {
-        if (newGuardian != address(0) && (newGuardian == admin || newGuardian == currentSigner)) {
+        if (
+            newGuardian != address(0)
+                && (newGuardian == admin
+                    || newGuardian == currentSigner
+                    || newGuardian == pendingSigner)
+        ) {
             revert BadGuardian();
         }
         emit GuardianSet(guardian, newGuardian);

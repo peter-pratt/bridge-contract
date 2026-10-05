@@ -1079,6 +1079,106 @@ contract WrappedBDXTest is Test {
     // Rotation authorization is single-use and time-bounded
     // =================================================================================
 
+    // ---- every new key: next epoch, one staged hand-off, never governance -------------
+    function test_Rotation_epochMustBeExactlyNext() public {
+        (, address newSigner) = _newSignerPair();
+        uint64 n = w.rotationNonce() + 1;
+        bytes memory skip = _sign(committeePk, _rotateDigest(3, newSigner));
+        vm.expectRevert(WrappedBDX.EpochNotNext.selector);
+        w.rotateSigner(newSigner, 3, n, type(uint256).max, skip);
+
+        vm.prank(admin);
+        vm.expectRevert(WrappedBDX.EpochNotNext.selector);
+        w.breakGlassSetSigner(newSigner, 3);
+
+        // The next epoch is accepted.
+        w.rotateSigner(
+            newSigner, 2, n, type(uint256).max, _sign(committeePk, _rotateDigest(2, newSigner))
+        );
+        assertEq(w.pendingKeyEpoch(), 2);
+    }
+
+    function test_Rotation_stagedHandoffIsNeverReplaced() public {
+        (, address first) = _newSignerPair();
+        address second = vm.addr(0x5EC0);
+        w.rotateSigner(
+            first,
+            2,
+            w.rotationNonce() + 1,
+            type(uint256).max,
+            _sign(committeePk, _rotateDigest(2, first))
+        );
+        uint256 activateAt = w.pendingActivateAt();
+
+        // A fresh, validly signed proposal for another signer cannot swap it out or
+        // restart its window.
+        uint64 n = w.rotationNonce() + 1;
+        bytes memory swap = _sign(committeePk, _rotateDigest(2, second));
+        vm.warp(activateAt - 1);
+        vm.expectRevert(WrappedBDX.RotationAlreadyPending.selector);
+        w.rotateSigner(second, 2, n, type(uint256).max, swap);
+        assertEq(w.pendingSigner(), first);
+        assertEq(w.pendingActivateAt(), activateAt);
+
+        // Once the stuck one is vetoed, the replacement can be staged.
+        vm.prank(admin);
+        w.vetoRotation();
+        w.rotateSigner(second, 2, n, type(uint256).max, swap);
+        assertEq(w.pendingSigner(), second);
+    }
+
+    function test_Rotation_signerIsNeverTheAdminOrGuardian() public {
+        address guardianAddr = address(0x6A4D);
+        vm.prank(admin);
+        w.setGuardian(guardianAddr);
+        uint64 n = w.rotationNonce() + 1;
+
+        bytes memory toAdmin = _sign(committeePk, _rotateDigest(2, admin));
+        vm.expectRevert(WrappedBDX.BadSignerAddress.selector);
+        w.rotateSigner(admin, 2, n, type(uint256).max, toAdmin);
+
+        bytes memory toGuardian = _sign(committeePk, _rotateDigest(2, guardianAddr));
+        vm.expectRevert(WrappedBDX.BadSignerAddress.selector);
+        w.rotateSigner(guardianAddr, 2, n, type(uint256).max, toGuardian);
+
+        vm.startPrank(admin);
+        vm.expectRevert(WrappedBDX.BadSignerAddress.selector);
+        w.breakGlassSetSigner(admin, 2);
+        vm.expectRevert(WrappedBDX.BadSignerAddress.selector);
+        w.breakGlassSetSigner(guardianAddr, 2);
+        vm.stopPrank();
+    }
+
+    function test_Admin_isNeverHandedToAMintKey() public {
+        (, address newSigner) = _newSignerPair();
+        w.rotateSigner(
+            newSigner,
+            2,
+            w.rotationNonce() + 1,
+            type(uint256).max,
+            _sign(committeePk, _rotateDigest(2, newSigner))
+        );
+        vm.startPrank(admin);
+        vm.expectRevert(WrappedBDX.AdminIsSigner.selector);
+        w.transferAdmin(committee);
+        vm.expectRevert(WrappedBDX.AdminIsSigner.selector);
+        w.transferAdmin(newSigner);
+        // ...nor can the incoming key be made guardian.
+        vm.expectRevert(WrappedBDX.BadGuardian.selector);
+        w.setGuardian(newSigner);
+        vm.stopPrank();
+    }
+
+    function test_Initialize_refusesTheAdminAsSigner() public {
+        WrappedBDX impl = new WrappedBDX();
+        bytes memory init = abi.encodeCall(
+            WrappedBDX.initialize,
+            (admin, admin, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
+        );
+        vm.expectRevert(WrappedBDX.BadSignerAddress.selector);
+        new ERC1967Proxy(address(impl), init);
+    }
+
     /// A relayed proposal cannot be replayed to restart the challenge window. Without a
     /// single-use nonce anyone could re-send the public calldata before each deadline and
     /// stall the hand-off forever.
@@ -1090,9 +1190,10 @@ contract WrappedBDXTest is Test {
         w.rotateSigner(newSigner, 2, n, type(uint256).max, rot);
         uint256 deadlineAfterFirst = w.pendingActivateAt();
 
-        // The identical, publicly visible calldata is now inert.
+        // The identical, publicly visible calldata is now inert: nothing replaces a staged
+        // rotation, and the spent nonce keeps it inert after the rotation is resolved.
         vm.warp(deadlineAfterFirst - 1);
-        vm.expectRevert(WrappedBDX.BadRotationNonce.selector);
+        vm.expectRevert(WrappedBDX.RotationAlreadyPending.selector);
         w.rotateSigner(newSigner, 2, n, type(uint256).max, rot);
 
         // The window therefore still closes on schedule.
@@ -1204,9 +1305,9 @@ contract WrappedBDXTest is Test {
     function test_Rotation_breakGlassWhenNoHandoff() public {
         address bgSigner = vm.addr(0xC0DE);
         vm.prank(admin);
-        w.breakGlassSetSigner(bgSigner, 5);
+        w.breakGlassSetSigner(bgSigner, 2);
         assertEq(w.currentSigner(), bgSigner);
-        assertEq(w.keyEpoch(), 5);
+        assertEq(w.keyEpoch(), 2);
     }
 
     /// H.6.3: a break-glass must emit `Rotated` (in addition to `BreakGlassSignerSet`) so
@@ -1215,13 +1316,13 @@ contract WrappedBDXTest is Test {
     function test_Rotation_breakGlass_emitsRotatedForBondGate() public {
         address bgSigner = vm.addr(0xC0DE);
         vm.expectEmit(true, false, false, true, address(w));
-        emit Rotated(bgSigner, 7);
+        emit Rotated(bgSigner, 2);
         vm.expectEmit(true, false, false, true, address(w));
-        emit BreakGlassSignerSet(bgSigner, 7);
+        emit BreakGlassSignerSet(bgSigner, 2);
         vm.prank(admin);
-        w.breakGlassSetSigner(bgSigner, 7);
+        w.breakGlassSetSigner(bgSigner, 2);
         assertEq(w.currentSigner(), bgSigner);
-        assertEq(w.keyEpoch(), 7);
+        assertEq(w.keyEpoch(), 2);
     }
 
     function test_Rotation_breakGlass_onlyAdmin_andMonotonic() public {

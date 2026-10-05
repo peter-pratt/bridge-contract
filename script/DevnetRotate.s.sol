@@ -91,7 +91,7 @@ contract DevnetRotate is Script {
 
         // Fail loudly here rather than let the contract's StaleEpoch/BadSigner do it —
         // a local require names the actual mistake.
-        require(newEpoch > curEpoch, "NEW_KEY_EPOCH must be strictly greater than keyEpoch");
+        require(newEpoch == curEpoch + 1, "NEW_KEY_EPOCH must be exactly keyEpoch + 1");
         require(newSigner != address(0), "NEW_SIGNER is the zero address");
         require(
             newSigner != outgoing,
