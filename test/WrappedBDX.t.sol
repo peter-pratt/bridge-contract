@@ -30,7 +30,7 @@ contract WrappedBDXTest is Test {
     uint256 internal constant COIN = 1e9; // 9 decimals
     uint256 internal constant WINDOW_CAP = 1_000_000 * COIN;
     uint256 internal constant PER_TX_MAX = 100_000 * COIN;
-    uint256 internal constant BOND_LIMIT = 1_400_000 * COIN; // (t+1)*100k, §7-bis headroom
+    uint256 internal constant BOND_LIMIT = 2_000_000 * COIN; // covers two full windows (§7-bis)
     uint256 internal constant EPOCH_SECONDS = 1 days;
     uint256 internal constant ROTATE_TIMELOCK = 2 days;
     uint256 internal constant REDEMPTION_FEE = 25_000_000; // 0.025 BDX
@@ -833,18 +833,117 @@ contract WrappedBDXTest is Test {
     }
 
     function test_SetCaps_requiresBondRaisedFirst() public {
-        uint256 higher = BOND_LIMIT + 500_000 * COIN;
+        uint256 higher = WINDOW_CAP + 500_000 * COIN;
         // Cannot jump the cap first.
         vm.prank(admin);
         vm.expectRevert(WrappedBDX.CapAboveBondBacking.selector);
         w.setCaps(higher, PER_TX_MAX);
 
-        // Raise the bond backing, THEN the cap succeeds.
+        // Raise the bond backing to cover two windows, THEN the cap succeeds.
         vm.prank(admin);
-        w.setBondBackingCapLimit(higher);
+        w.setBondBackingCapLimit(2 * higher);
         vm.prank(admin);
         w.setCaps(higher, PER_TX_MAX);
         assertEq(w.windowMintCap(), higher);
+    }
+
+    // ---- collateral: the backing covers two full windows -----------------------------
+    function test_SetCaps_capMayUseAtMostHalfTheBacking() public {
+        vm.startPrank(admin);
+        vm.expectRevert(WrappedBDX.CapAboveBondBacking.selector);
+        w.setCaps(BOND_LIMIT / 2 + 1, PER_TX_MAX);
+        w.setCaps(BOND_LIMIT / 2, PER_TX_MAX); // exactly half is fine
+        vm.stopPrank();
+        assertEq(w.windowMintCap(), BOND_LIMIT / 2);
+    }
+
+    /// A compromised key can fill the window just before its boundary and the next just
+    /// after: two full caps, which is exactly what the backing must cover.
+    function test_WindowBoundaryBurst_isCoveredByTheBacking() public {
+        vm.prank(admin);
+        w.setCaps(BOND_LIMIT / 2, BOND_LIMIT / 2);
+
+        uint256 boundary = (block.timestamp / EPOCH_SECONDS + 1) * EPOCH_SECONDS;
+        vm.warp(boundary - 1);
+        bytes32 t1 = keccak256("burst-1");
+        w.mint(alice, BOND_LIMIT / 2, t1, 0, _mintSig(committeePk, alice, BOND_LIMIT / 2, t1));
+        vm.warp(boundary);
+        bytes32 t2 = keccak256("burst-2");
+        w.mint(alice, BOND_LIMIT / 2, t2, 0, _mintSig(committeePk, alice, BOND_LIMIT / 2, t2));
+
+        assertEq(w.totalSupply(), BOND_LIMIT, "two windows in two seconds, and no more");
+    }
+
+    function test_SetBondBacking_cannotDropBelowTheCapsExposure() public {
+        vm.startPrank(admin);
+        vm.expectRevert(WrappedBDX.BackingBelowExposure.selector);
+        w.setBondBackingCapLimit(2 * WINDOW_CAP - 1);
+        w.setBondBackingCapLimit(2 * WINDOW_CAP); // exactly two windows is fine
+
+        // Lowering works in the right order: caps first, then the backing.
+        w.setCaps(WINDOW_CAP / 2, PER_TX_MAX);
+        w.setBondBackingCapLimit(WINDOW_CAP);
+        vm.stopPrank();
+        assertEq(w.bondBackingCapLimit(), WINDOW_CAP);
+    }
+
+    function test_SetCaps_refusesZero() public {
+        vm.startPrank(admin);
+        vm.expectRevert(WrappedBDX.InvalidCaps.selector);
+        w.setCaps(0, 0);
+        vm.expectRevert(WrappedBDX.InvalidCaps.selector);
+        w.setCaps(WINDOW_CAP, 0);
+        vm.stopPrank();
+    }
+
+    function test_Initialize_refusesUncollateralizedOrZeroConfig() public {
+        WrappedBDX impl = new WrappedBDX();
+        bytes[5] memory bad = [
+            // cap above half the backing
+            abi.encodeCall(
+                WrappedBDX.initialize,
+                (
+                    admin,
+                    committee,
+                    WINDOW_CAP,
+                    PER_TX_MAX,
+                    2 * WINDOW_CAP - 1,
+                    EPOCH_SECONDS,
+                    ROTATE_TIMELOCK
+                )
+            ),
+            // zero window cap
+            abi.encodeCall(
+                WrappedBDX.initialize,
+                (admin, committee, 0, 0, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
+            ),
+            // zero per-tx max
+            abi.encodeCall(
+                WrappedBDX.initialize,
+                (admin, committee, WINDOW_CAP, 0, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
+            ),
+            // zero window length
+            abi.encodeCall(
+                WrappedBDX.initialize,
+                (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, 0, ROTATE_TIMELOCK)
+            ),
+            // zero challenge window
+            abi.encodeCall(
+                WrappedBDX.initialize,
+                (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, 0)
+            )
+        ];
+        bytes4[5] memory why = [
+            WrappedBDX.CapAboveBondBacking.selector,
+            WrappedBDX.InvalidCaps.selector,
+            WrappedBDX.InvalidCaps.selector,
+            WrappedBDX.InvalidConfiguration.selector,
+            WrappedBDX.InvalidConfiguration.selector
+        ];
+        for (uint256 i = 0; i < bad.length; ++i) {
+            vm.expectRevert(why[i]);
+            new ERC1967Proxy(address(impl), bad[i]);
+        }
     }
 
     function test_AdminFns_onlyAdmin() public {

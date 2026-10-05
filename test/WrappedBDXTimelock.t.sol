@@ -29,7 +29,7 @@ contract WrappedBDXTimelockTest is Test {
     uint256 internal constant COIN = 1e9;
     uint256 internal constant WINDOW_CAP = 1_000_000 * COIN;
     uint256 internal constant PER_TX_MAX = 100_000 * COIN;
-    uint256 internal constant BOND_LIMIT = 1_400_000 * COIN;
+    uint256 internal constant BOND_LIMIT = 2_000_000 * COIN;
     uint256 internal constant EPOCH_SECONDS = 1 days;
     uint256 internal constant ROTATE_TIMELOCK = 2 days;
     uint256 internal constant MIN_DELAY = 2 days;
@@ -102,10 +102,10 @@ contract WrappedBDXTimelockTest is Test {
 
     // ---- the timelock flow lands admin actions ---------------------------------------
     function test_Timelock_setCaps_afterDelay() public {
-        // Raise the bond backing then the cap, both through the timelock.
+        // Raise the bond backing then the cap (to half of it), both through the timelock.
         _scheduleAndExecute(address(w), abi.encodeCall(WrappedBDX.setBondBackingCapLimit, (BOND_LIMIT * 2)));
-        _scheduleAndExecute(address(w), abi.encodeCall(WrappedBDX.setCaps, (BOND_LIMIT * 2, PER_TX_MAX)));
-        assertEq(w.windowMintCap(), BOND_LIMIT * 2);
+        _scheduleAndExecute(address(w), abi.encodeCall(WrappedBDX.setCaps, (BOND_LIMIT, PER_TX_MAX)));
+        assertEq(w.windowMintCap(), BOND_LIMIT);
     }
 
     function test_Timelock_pause_afterDelay() public {

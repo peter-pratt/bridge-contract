@@ -32,7 +32,7 @@ contract WrappedBDXActivateTest is Test {
     uint256 internal constant COIN = 1e9;
     uint256 internal constant WINDOW_CAP = 1_000_000 * COIN;
     uint256 internal constant PER_TX_MAX = 100_000 * COIN;
-    uint256 internal constant BOND_LIMIT = 1_400_000 * COIN;
+    uint256 internal constant BOND_LIMIT = 2_000_000 * COIN;
     uint256 internal constant EPOCH_SECONDS = 1 days;
     uint256 internal constant ROTATE_TIMELOCK = 2 days;
 

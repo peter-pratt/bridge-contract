@@ -97,8 +97,11 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
 
     // --- Bond-before-caps guard (§7-bis) ---------------------------------------------
     /// @notice Governance-set ceiling reflecting the on-chain `BRIDGE_BOND` backing.
-    ///         `setCaps` refuses a `windowMintCap` above this, so caps can never be
-    ///         raised before the bond is (the whitepaper's hard ordering rule).
+    ///         A compromised mint key can fill one calendar window just before its
+    ///         boundary and the next just after, so the most it can mint before anyone
+    ///         reacts is two full windows. The backing must cover that: `windowMintCap`
+    ///         may be at most half of it, and caps can never be raised before the bond is
+    ///         (the whitepaper's hard ordering rule).
     uint256 public bondBackingCapLimit;
 
     // --- Admin (a TimelockController + multisig in production) ------------------------
@@ -196,6 +199,8 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     error BelowMinRedeem();
     error IncomingNotReady();
     error CapAboveBondBacking();
+    error BackingBelowExposure();
+    error InvalidConfiguration();
     error BadRedeemAddress();
     error RedemptionNotConfigured();
     error BadNetwork();
@@ -223,7 +228,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
 
     /// @param admin_               Timelocked governance admin (signer-set / pause / upgrade).
     /// @param initialSigner        Genesis `Pevm` committee mint key.
-    /// @param windowMintCap_       Per-window mint cap (must be <= bondBackingCapLimit_).
+    /// @param windowMintCap_       Per-window mint cap (must be <= bondBackingCapLimit_ / 2).
     /// @param perTxMax_            Per-transaction max (mint and redeem).
     /// @param bondBackingCapLimit_ Ceiling reflecting the L1 bond backing (bond-before-caps).
     /// @param epochSeconds_        Fixed calendar-window length (e.g. 86400 for daily).
@@ -241,9 +246,10 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
             revert ZeroAddress();
         }
         if (initialSigner == admin_) revert BadSignerAddress();
-        require(epochSeconds_ > 0, "epochSeconds=0");
-        require(windowMintCap_ <= bondBackingCapLimit_, "cap>bond");
-        require(perTxMax_ <= windowMintCap_, "perTx>window");
+        // A zero window would divide by zero on every mint, and a zero challenge window
+        // would let a rotation activate in the block it is proposed, before anyone can veto.
+        if (epochSeconds_ == 0 || rotateTimelock_ == 0) revert InvalidConfiguration();
+        _checkCaps(windowMintCap_, perTxMax_, bondBackingCapLimit_);
 
         __ERC20_init("Wrapped BDX", "wBDX");
         __Pausable_init();
@@ -650,21 +656,30 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     /// @notice Raise/lower the bond-backing ceiling. Governance sets this to mirror the
     ///         actual on-chain `BRIDGE_BOND`; `setCaps` cannot exceed it — encoding the
     ///         "raise the bond before the caps" rule on-chain (§7-bis).
+    ///         Lowering it below what the current window cap exposes is refused: lower the
+    ///         caps first, then the backing.
     function setBondBackingCapLimit(uint256 newLimit) external onlyAdmin {
+        if (windowMintCap > newLimit / 2) revert BackingBelowExposure();
         bondBackingCapLimit = newLimit;
         emit BondBackingCapLimitSet(newLimit);
     }
 
-    /// @notice Set the per-window and per-tx caps. Refuses a window cap above the current
-    ///         bond backing — so a cap raise not preceded by a bond raise reverts.
+    /// @notice Set the per-window and per-tx caps. Refuses a window cap above half the
+    ///         current bond backing — so a cap raise not preceded by a bond raise reverts.
     function setCaps(uint256 newWindowMintCap, uint256 newPerTxMax) external onlyAdmin {
-        if (newWindowMintCap > bondBackingCapLimit) revert CapAboveBondBacking();
-        // A per-tx allowance above the window budget is unreachable and hides the real
-        // limit from anyone reading the caps.
-        if (newPerTxMax > newWindowMintCap) revert InvalidCaps();
+        _checkCaps(newWindowMintCap, newPerTxMax, bondBackingCapLimit);
         windowMintCap = newWindowMintCap;
         perTxMax = newPerTxMax;
         emit CapsSet(newWindowMintCap, newPerTxMax);
+    }
+
+    /// @dev The cap rules `initialize` and `setCaps` share. A zero cap is refused rather
+    ///      than read as "minting off": that is what `pause` is for, and a zero window cap
+    ///      with a nonzero per-tx max describes nothing. A per-tx allowance above the window
+    ///      budget is unreachable and hides the real limit from anyone reading the caps.
+    function _checkCaps(uint256 windowCap, uint256 txMax, uint256 backing) internal pure {
+        if (windowCap == 0 || txMax == 0 || txMax > windowCap) revert InvalidCaps();
+        if (windowCap > backing / 2) revert CapAboveBondBacking();
     }
 
     /// @notice Nominate a new admin. The transfer only completes when `newAdmin` calls
