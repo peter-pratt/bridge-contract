@@ -674,6 +674,106 @@ contract WrappedBDXTest is Test {
     }
 
     // =================================================================================
+    // Guardian — pause and veto without the admin's timelock delay, nothing else.
+    // =================================================================================
+    address internal guardianAddr = address(0x6A4D);
+
+    function _setGuardian() internal {
+        vm.prank(admin);
+        w.setGuardian(guardianAddr);
+    }
+
+    function test_Guardian_isAdminSetAndNeverTheAdminOrSigner() public {
+        vm.expectRevert(WrappedBDX.NotAdmin.selector);
+        w.setGuardian(guardianAddr);
+
+        vm.startPrank(admin);
+        vm.expectRevert(WrappedBDX.BadGuardian.selector);
+        w.setGuardian(admin);
+        vm.expectRevert(WrappedBDX.BadGuardian.selector);
+        w.setGuardian(committee);
+
+        vm.expectEmit(true, true, false, false, address(w));
+        emit WrappedBDX.GuardianSet(address(0), guardianAddr);
+        w.setGuardian(guardianAddr);
+        vm.stopPrank();
+        assertEq(w.guardian(), guardianAddr);
+    }
+
+    function test_Guardian_pausesAtOnce_butOnlyAdminResumes() public {
+        _setGuardian();
+        vm.prank(guardianAddr);
+        w.pause();
+        assertTrue(w.paused());
+
+        bytes32 txid = keccak256("dep-guardian-paused");
+        bytes memory sig = _mintSig(committeePk, alice, 1 * COIN, txid);
+        vm.expectRevert(); // EnforcedPause
+        w.mint(alice, 1 * COIN, txid, 0, sig);
+
+        vm.prank(guardianAddr);
+        vm.expectRevert(WrappedBDX.NotAdmin.selector);
+        w.unpause();
+
+        vm.prank(admin);
+        w.unpause();
+        assertFalse(w.paused());
+    }
+
+    function test_Guardian_vetoesRotation_butOnlyAdminClearsTheVeto() public {
+        _setGuardian();
+        (, address newSigner) = _newSignerPair();
+        w.rotateSigner(
+            newSigner,
+            2,
+            w.rotationNonce() + 1,
+            type(uint256).max,
+            _sign(committeePk, _rotateDigest(2, newSigner))
+        );
+
+        vm.prank(guardianAddr);
+        w.vetoRotation();
+        assertEq(w.pendingActivateAt(), 0, "guardian veto cancels the rotation");
+
+        vm.prank(guardianAddr);
+        vm.expectRevert(WrappedBDX.NotAdmin.selector);
+        w.clearVetoedProposal(newSigner, 2);
+    }
+
+    function test_Guardian_hasNoOtherAdminPower() public {
+        _setGuardian();
+        address v2 = address(new WrappedBDXV2());
+        vm.startPrank(guardianAddr);
+        vm.expectRevert(WrappedBDX.NotAdmin.selector);
+        w.setCaps(1, 1);
+        vm.expectRevert(WrappedBDX.NotAdmin.selector);
+        w.setBondBackingCapLimit(1);
+        vm.expectRevert(WrappedBDX.NotAdmin.selector);
+        w.addSigner(guardianAddr);
+        vm.expectRevert(WrappedBDX.NotAdmin.selector);
+        w.breakGlassSetSigner(guardianAddr, 2);
+        vm.expectRevert(WrappedBDX.NotAdmin.selector);
+        w.setGuardian(address(0));
+        vm.expectRevert(WrappedBDX.NotAdmin.selector);
+        w.upgradeToAndCall(v2, "");
+        vm.stopPrank();
+    }
+
+    function test_Guardian_removedGuardianCannotPause() public {
+        _setGuardian();
+        vm.prank(admin);
+        w.setGuardian(address(0));
+        assertEq(w.guardian(), address(0));
+
+        vm.prank(guardianAddr);
+        vm.expectRevert(WrappedBDX.NotGuardianOrAdmin.selector);
+        w.pause();
+        vm.prank(admin);
+        w.pause(); // the admin keeps both powers with no guardian
+        assertTrue(w.paused());
+    }
+
+    // =================================================================================
     // Admin & caps (H.4) — bond-before-caps guard.
     // =================================================================================
     // =================================================================================
@@ -748,7 +848,7 @@ contract WrappedBDXTest is Test {
     }
 
     function test_AdminFns_onlyAdmin() public {
-        vm.expectRevert(WrappedBDX.NotAdmin.selector);
+        vm.expectRevert(WrappedBDX.NotGuardianOrAdmin.selector);
         w.pause();
         vm.expectRevert(WrappedBDX.NotAdmin.selector);
         w.setCaps(1, 1);

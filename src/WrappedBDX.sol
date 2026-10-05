@@ -20,7 +20,8 @@ import { ECDSA } from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 /// verified by `ecrecover`. Deliberately **not** `Ownable`: the party that authorizes
 /// mints (the committee **signer**) is separate from the party that manages the signer
 /// set and pause (the timelocked **admin**). The admin can stop the bleeding and rotate
-/// signers, but can never mint — it cannot steal.
+/// signers, but can never mint — it cannot steal. A separate **guardian** can pause and
+/// veto a rotation without waiting out the admin's timelock delay, and can do nothing else.
 ///
 /// ## Byte-exact agreement with the off-chain signer (load-bearing)
 /// The mint digest is `keccak256(abi.encode(MINT_TAG, block.chainid, address(this), to,
@@ -140,6 +141,15 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     ///         they will pay. Set once by `configureRedemptionFee`; 0 means not yet set.
     uint256 public redemptionFee;
 
+    /// @notice Fast emergency authority: may `pause` and `vetoRotation`, nothing else. The
+    ///         admin is a timelock, so its own pause and veto only land after the timelock
+    ///         delay, which can outlast a rotation's challenge window and lets a
+    ///         compromised signer keep minting meanwhile. Undoing either (`unpause`,
+    ///         `clearVetoedProposal`) stays with the admin, so a compromised guardian can
+    ///         only stall the bridge, never move value or a key. Set by `setGuardian`;
+    ///         address(0) means none, leaving both actions to the admin alone.
+    address public guardian;
+
     // --- Events ----------------------------------------------------------------------
     event Minted(
         address indexed to, uint256 amount, bytes32 indexed beldexTxid, uint32 outputIndex
@@ -159,10 +169,13 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     event BondBackingCapLimitSet(uint256 bondBackingCapLimit);
     event AdminTransferStarted(address indexed currentAdmin, address indexed pendingAdmin);
     event AdminTransferred(address indexed previousAdmin, address indexed newAdmin);
+    event GuardianSet(address indexed previousGuardian, address indexed newGuardian);
     event Paused_(address indexed by);
     event Unpaused_(address indexed by);
 
     error NotAdmin();
+    error NotGuardianOrAdmin();
+    error BadGuardian();
     error ZeroAddress();
     error BadSigner();
     error Replay();
@@ -189,6 +202,13 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
 
     modifier onlyAdmin() {
         if (msg.sender != admin) revert NotAdmin();
+        _;
+    }
+
+    modifier onlyGuardianOrAdmin() {
+        if (msg.sender != admin && (guardian == address(0) || msg.sender != guardian)) {
+            revert NotGuardianOrAdmin();
+        }
         _;
     }
 
@@ -524,7 +544,9 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     ///
     ///         Decisive: records the rejected proposal permanently and cancels the pending
     ///         rotation outright, rather than raising a flag a later proposal could clear.
-    function vetoRotation() external onlyAdmin {
+    ///         The guardian may veto too, since the admin's timelock delay can outlast the
+    ///         challenge window; only the admin can clear a veto.
+    function vetoRotation() external onlyGuardianOrAdmin {
         if (pendingActivateAt == 0) revert NoPendingRotation();
 
         address rejectedSigner = pendingSigner;
@@ -573,7 +595,8 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     // =================================================================================
     // Admin (H.4) — pause, break-glass signer set, caps, upgrade. All admin-only.
     // =================================================================================
-    function pause() external onlyAdmin {
+    /// @notice Emergency stop. The guardian can pause at once; resuming is admin-only.
+    function pause() external onlyGuardianOrAdmin {
         _pause();
         emit Paused_(msg.sender);
     }
@@ -663,13 +686,24 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         delete pendingAdmin;
     }
 
+    /// @notice Name the guardian, or remove it with address(0). Neither the admin nor the
+    ///         live mint key may hold it: the admin already has both powers, and a signer
+    ///         that could veto could block its own replacement.
+    function setGuardian(address newGuardian) external onlyAdmin {
+        if (newGuardian != address(0) && (newGuardian == admin || newGuardian == currentSigner)) {
+            revert BadGuardian();
+        }
+        emit GuardianSet(guardian, newGuardian);
+        guardian = newGuardian;
+    }
+
     /// @dev UUPS upgrade authority: admin (a TimelockController) only.
     function _authorizeUpgrade(address) internal override onlyAdmin { }
 
     /// @dev Storage gap for future upgrades (this contract's own vars only; OZ v5 bases
-    ///      use ERC-7201 namespaced storage and need no gap). Reduced 40 -> 34: every new
+    ///      use ERC-7201 namespaced storage and need no gap). Reduced 40 -> 33: every new
     ///      variable was appended, `rotationNonce` packed into `admin`'s spare bytes and
     ///      `beldexNetwork` with its flag into one slot, so every pre-existing slot keeps
     ///      its index.
-    uint256[34] private __gap;
+    uint256[33] private __gap;
 }

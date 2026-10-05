@@ -70,12 +70,34 @@ contract WrappedBDXTimelockTest is Test {
         w.setCaps(1, 1);
 
         vm.prank(multisig);
-        vm.expectRevert(WrappedBDX.NotAdmin.selector);
+        vm.expectRevert(WrappedBDX.NotGuardianOrAdmin.selector);
         w.pause();
 
         vm.prank(alice);
         vm.expectRevert(WrappedBDX.NotAdmin.selector);
         w.addSigner(alice);
+    }
+
+    // ---- the guardian pauses without waiting out the delay -------------------------
+    function test_Guardian_setThroughTimelock_pausesWithoutTheDelay() public {
+        address guardian = address(0x6A4D);
+        _scheduleAndExecute(address(w), abi.encodeCall(WrappedBDX.setGuardian, (guardian)));
+        assertEq(w.guardian(), guardian);
+
+        // The admin's own pause is a scheduled operation: nothing stops minting until
+        // MIN_DELAY has passed. The guardian's lands in the same block.
+        uint256 before = block.timestamp;
+        vm.prank(guardian);
+        w.pause();
+        assertTrue(w.paused());
+        assertEq(block.timestamp, before);
+
+        // Resuming still goes through the timelock.
+        vm.prank(guardian);
+        vm.expectRevert(WrappedBDX.NotAdmin.selector);
+        w.unpause();
+        _scheduleAndExecute(address(w), abi.encodeCall(WrappedBDX.unpause, ()));
+        assertFalse(w.paused());
     }
 
     // ---- the timelock flow lands admin actions ---------------------------------------

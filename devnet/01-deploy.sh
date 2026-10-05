@@ -44,6 +44,7 @@ BELDEX_NETWORK="${BELDEX_NETWORK:-2}"                      # 0 mainnet, 1 testne
 REDEMPTION_FEE="${REDEMPTION_FEE:-100000000}"              # 0.1 BDX - the fee local-devnet's signers charged
 EPOCH_SECONDS="${EPOCH_SECONDS:-86400}"
 ROTATE_TIMELOCK="${ROTATE_TIMELOCK:-3600}"
+GUARDIAN="${GUARDIAN:-}"                                   # optional fast pause/veto key; empty = none
 TO="${TO:-$DEPLOYER}"
 # Stand-in for the Beldex deposit txid that backs this mint (the replay key).
 BELDEX_TXID="${BELDEX_TXID:-0x00000000000000000000000000000000000000000000000000000000decafbad}"
@@ -122,6 +123,15 @@ say "configure the redemption fee"
 cast send "$PROXY" 'configureRedemptionFee(uint256)' "$REDEMPTION_FEE" \
   --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" >/dev/null
 echo "redemptionFee: $REDEMPTION_FEE"
+
+# The guardian can pause and veto without the admin's delay. Optional on a devnet, where
+# the admin is this deployer key and acts at once anyway.
+if [ -n "$GUARDIAN" ]; then
+  say "set the guardian"
+  cast send "$PROXY" 'setGuardian(address)' "$GUARDIAN" \
+    --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" >/dev/null
+  echo "guardian: $GUARDIAN"
+fi
 
 # ── 4. sanity-read the live state ────────────────────────────────────────────
 say "on-chain state"

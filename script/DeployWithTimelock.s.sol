@@ -16,6 +16,10 @@ import { TimelockController } from "@openzeppelin/contracts/governance/TimelockC
 ///
 ///   MIN_DELAY, PROPOSER (governance multisig), INITIAL_SIGNER, WINDOW_MINT_CAP, PER_TX_MAX,
 ///   BOND_BACKING_CAP_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK  (all via env)
+///
+/// After deploying, schedule `setGuardian(<guardian multisig>)` through the timelock along
+/// with the redemption configuration, before the bridge goes live. Without a guardian,
+/// pause and rotation veto wait MIN_DELAY, which can outlast ROTATE_TIMELOCK.
 contract DeployWithTimelock is Script {
     function run() external {
         uint256 minDelay = vm.envUint("MIN_DELAY");
