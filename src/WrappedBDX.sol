@@ -498,9 +498,6 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         emit CapsSet(newWindowMintCap, newPerTxMax);
     }
 
-    /// @notice Nominate a new admin. The transfer only completes when `newAdmin` calls
-    ///         `acceptAdmin`, so a mistyped or uncontrolled destination cannot strand
-    ///         governance (pause, veto, break-glass and upgrade authority).
     /// @notice Set the redemption floor. 0 disables it.
     function setMinRedeemAmount(uint256 newMin) external onlyAdmin {
         minRedeemAmount = newMin;
@@ -518,6 +515,9 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         emit RedemptionFeeConfigured(fee);
     }
 
+    /// @notice Nominate a new admin. The transfer only completes when `newAdmin` calls
+    ///         `acceptAdmin`, so a mistyped or uncontrolled destination cannot strand
+    ///         governance (pause, veto, break-glass and upgrade authority).
     function transferAdmin(address newAdmin) external onlyAdmin {
         if (newAdmin == address(0)) revert ZeroAddress();
         pendingAdmin = newAdmin;
