@@ -23,13 +23,14 @@ contract Deploy is Script {
         uint256 bondBackingCapLimit = vm.envUint("BOND_BACKING_CAP_LIMIT");
         uint256 epochSeconds = vm.envUint("EPOCH_SECONDS");
         uint256 rotateTimelock = vm.envUint("ROTATE_TIMELOCK");
+        address guardian = vm.envAddress("GUARDIAN"); // pause + rotation veto from block one
 
         vm.startBroadcast();
 
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (admin, initialSigner, windowMintCap, perTxMax, bondBackingCapLimit, epochSeconds, rotateTimelock)
+            (admin, initialSigner, windowMintCap, perTxMax, bondBackingCapLimit, epochSeconds, rotateTimelock, guardian)
         );
         ERC1967Proxy proxy = new ERC1967Proxy(address(impl), init);
 

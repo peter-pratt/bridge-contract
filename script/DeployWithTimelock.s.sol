@@ -14,53 +14,107 @@ import { TimelockController } from "@openzeppelin/contracts/governance/TimelockC
 /// with the bond-before-caps guard, UUPS upgrade) subject to a public, timelocked review
 /// window (S8/S11).
 ///
-///   MIN_DELAY, PROPOSER (governance multisig), INITIAL_SIGNER, WINDOW_MINT_CAP, PER_TX_MAX,
-///   BOND_BACKING_CAP_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK  (all via env)
+///   MIN_DELAY, PROPOSER (governance multisig), GUARDIAN (guardian multisig), INITIAL_SIGNER,
+///   WINDOW_MINT_CAP, PER_TX_MAX, BOND_BACKING_CAP_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK
+///   (all via env)
 ///
-/// After deploying, schedule `setGuardian(<guardian multisig>)` through the timelock along
-/// with the redemption configuration, before the bridge goes live. Without a guardian,
-/// pause and rotation veto wait MIN_DELAY, which can outlast ROTATE_TIMELOCK.
+/// The guardian is set in `initialize`, so pause and rotation veto work from the first
+/// block, and it is granted the timelock's CANCELLER_ROLE. Every admin action, including
+/// the ones that move mint authority without a rotation (`addSigner`,
+/// `breakGlassSetSigner`, an upgrade), then waits MIN_DELAY in public with the guardian
+/// able to cancel it, the same protection a rotation gets from its challenge window and
+/// `vetoRotation`. Without that, only the proposer multisig could cancel, so a
+/// compromised multisig could not be stopped by anyone.
+///
+/// MIN_DELAY is the window anyone has to notice a malicious operation and the guardian to
+/// cancel it, so it is refused below MIN_DELAY_FLOOR (2 days). A test network may go lower
+/// with ALLOW_SHORT_MIN_DELAY=true.
+///
+/// After deploying, schedule the redemption configuration through the timelock before the
+/// bridge goes live.
 contract DeployWithTimelock is Script {
+    uint256 public constant MIN_DELAY_FLOOR = 2 days;
+
+    struct Params {
+        uint256 minDelay;
+        address proposer; // governance multisig
+        address guardian; // guardian multisig: a different key from the proposer
+        address initialSigner;
+        uint256 windowMintCap;
+        uint256 perTxMax;
+        uint256 bondBackingCapLimit;
+        uint256 epochSeconds;
+        uint256 rotateTimelock;
+    }
+
+    error MinDelayTooShort(uint256 minDelay, uint256 floor);
+    error GuardianIsProposer();
+    error DeployerKeptTimelockAdmin();
+
+    /// Refuse a MIN_DELAY below the floor unless a test network says it may go lower.
+    function checkMinDelay(uint256 minDelay, bool allowShort) public pure {
+        if (minDelay < MIN_DELAY_FLOOR && !allowShort) revert MinDelayTooShort(minDelay, MIN_DELAY_FLOOR);
+    }
+
     function run() external {
-        uint256 minDelay = vm.envUint("MIN_DELAY");
-        address proposer = vm.envAddress("PROPOSER"); // governance multisig
-        address initialSigner = vm.envAddress("INITIAL_SIGNER");
-        uint256 windowMintCap = vm.envUint("WINDOW_MINT_CAP");
-        uint256 perTxMax = vm.envUint("PER_TX_MAX");
-        uint256 bondBackingCapLimit = vm.envUint("BOND_BACKING_CAP_LIMIT");
-        uint256 epochSeconds = vm.envUint("EPOCH_SECONDS");
-        uint256 rotateTimelock = vm.envUint("ROTATE_TIMELOCK");
+        Params memory p = Params({
+            minDelay: vm.envUint("MIN_DELAY"),
+            proposer: vm.envAddress("PROPOSER"),
+            guardian: vm.envAddress("GUARDIAN"),
+            initialSigner: vm.envAddress("INITIAL_SIGNER"),
+            windowMintCap: vm.envUint("WINDOW_MINT_CAP"),
+            perTxMax: vm.envUint("PER_TX_MAX"),
+            bondBackingCapLimit: vm.envUint("BOND_BACKING_CAP_LIMIT"),
+            epochSeconds: vm.envUint("EPOCH_SECONDS"),
+            rotateTimelock: vm.envUint("ROTATE_TIMELOCK")
+        });
+        checkMinDelay(p.minDelay, vm.envOr("ALLOW_SHORT_MIN_DELAY", false));
 
         vm.startBroadcast();
-
-        // Timelock: the multisig proposes; execution is permissionless (address(0)); no
-        // extra admin (self-administered), so no lingering privileged key.
-        address[] memory proposers = new address[](1);
-        proposers[0] = proposer;
-        address[] memory executors = new address[](1);
-        executors[0] = address(0); // open executor: anyone may execute after the delay
-        TimelockController timelock =
-            new TimelockController(minDelay, proposers, executors, address(0) /* self-administered */);
-
-        WrappedBDX impl = new WrappedBDX();
-        bytes memory init = abi.encodeCall(
-            WrappedBDX.initialize,
-            (
-                address(timelock), // admin = the timelock
-                initialSigner,
-                windowMintCap,
-                perTxMax,
-                bondBackingCapLimit,
-                epochSeconds,
-                rotateTimelock
-            )
-        );
-        ERC1967Proxy proxy = new ERC1967Proxy(address(impl), init);
-
+        (, address deployer,) = vm.readCallers();
+        (TimelockController timelock, WrappedBDX impl, ERC1967Proxy proxy) = deploy(p, deployer);
         vm.stopBroadcast();
 
         console2.log("TimelockController :", address(timelock));
         console2.log("WrappedBDX impl    :", address(impl));
         console2.log("WrappedBDX proxy   :", address(proxy));
+    }
+
+    /// The deployment itself, callable from a test. `deployer` is the account making these
+    /// calls: it is the timelock's admin only for as long as it takes to grant the guardian
+    /// the canceller role, and renounces it before returning.
+    function deploy(Params memory p, address deployer)
+        public
+        returns (TimelockController timelock, WrappedBDX impl, ERC1967Proxy proxy)
+    {
+        if (p.guardian == p.proposer) revert GuardianIsProposer();
+
+        // Timelock: the multisig proposes; execution is permissionless (address(0)).
+        address[] memory proposers = new address[](1);
+        proposers[0] = p.proposer;
+        address[] memory executors = new address[](1);
+        executors[0] = address(0); // open executor: anyone may execute after the delay
+        timelock = new TimelockController(p.minDelay, proposers, executors, deployer);
+        // The guardian may cancel any scheduled operation. Then the deployer gives up the
+        // admin role, leaving the timelock administered only by itself: no lingering key.
+        timelock.grantRole(timelock.CANCELLER_ROLE(), p.guardian);
+        timelock.renounceRole(timelock.DEFAULT_ADMIN_ROLE(), deployer);
+        if (timelock.hasRole(timelock.DEFAULT_ADMIN_ROLE(), deployer)) revert DeployerKeptTimelockAdmin();
+
+        impl = new WrappedBDX();
+        bytes memory init = abi.encodeCall(
+            WrappedBDX.initialize,
+            (
+                address(timelock), // admin = the timelock
+                p.initialSigner,
+                p.windowMintCap,
+                p.perTxMax,
+                p.bondBackingCapLimit,
+                p.epochSeconds,
+                p.rotateTimelock,
+                p.guardian
+            )
+        );
+        proxy = new ERC1967Proxy(address(impl), init);
     }
 }

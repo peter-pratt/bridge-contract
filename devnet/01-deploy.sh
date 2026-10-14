@@ -44,7 +44,9 @@ BELDEX_NETWORK="${BELDEX_NETWORK:-2}"                      # 0 mainnet, 1 testne
 REDEMPTION_FEE="${REDEMPTION_FEE:-100000000}"              # 0.1 BDX - the fee local-devnet's signers charged
 EPOCH_SECONDS="${EPOCH_SECONDS:-86400}"
 ROTATE_TIMELOCK="${ROTATE_TIMELOCK:-3600}"
-GUARDIAN="${GUARDIAN:-}"                                   # optional fast pause/veto key; empty = none
+# The guardian: pause and rotation veto from the first block. Set at initialize; it must be
+# neither the admin nor the signer. Defaults to anvil dev account #9.
+GUARDIAN="${GUARDIAN:-0xa0Ee7A142d267C1f36714E4a8F75612F20a79720}"
 TO="${TO:-$DEPLOYER}"
 # Stand-in for the Beldex deposit txid that backs this mint (the replay key).
 BELDEX_TXID="${BELDEX_TXID:-0x00000000000000000000000000000000000000000000000000000000decafbad}"
@@ -93,9 +95,9 @@ echo "impl:  $IMPL"
 # ── 3. proxy (initialize in the same tx) ─────────────────────────────────────
 say "deploy ERC1967Proxy + initialize"
 INIT="$(cast calldata \
-  'initialize(address,address,uint256,uint256,uint256,uint256,uint256)' \
+  'initialize(address,address,uint256,uint256,uint256,uint256,uint256,address)' \
   "$DEPLOYER" "$SIGNER_ADDR" "$WINDOW_MINT_CAP" "$PER_TX_MAX" \
-  "$BOND_BACKING_CAP_LIMIT" "$EPOCH_SECONDS" "$ROTATE_TIMELOCK")"
+  "$BOND_BACKING_CAP_LIMIT" "$EPOCH_SECONDS" "$ROTATE_TIMELOCK" "$GUARDIAN")"
 PROXY_JSON="$(forge create \
   lib/openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Proxy.sol:ERC1967Proxy \
   --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" $BC --json \
@@ -124,14 +126,7 @@ cast send "$PROXY" 'configureRedemptionFee(uint256)' "$REDEMPTION_FEE" \
   --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" >/dev/null
 echo "redemptionFee: $REDEMPTION_FEE"
 
-# The guardian can pause and veto without the admin's delay. Optional on a devnet, where
-# the admin is this deployer key and acts at once anyway.
-if [ -n "$GUARDIAN" ]; then
-  say "set the guardian"
-  cast send "$PROXY" 'setGuardian(address)' "$GUARDIAN" \
-    --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" >/dev/null
-  echo "guardian: $GUARDIAN"
-fi
+echo "guardian: $GUARDIAN (set at initialize)"
 
 # ── 4. sanity-read the live state ────────────────────────────────────────────
 say "on-chain state"

@@ -61,7 +61,7 @@ contract WrappedBDXTest is Test {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
+            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
         );
         w = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
         uint8 mainnet = w.BELDEX_MAINNET();
@@ -272,7 +272,7 @@ contract WrappedBDXTest is Test {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
+            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
         );
         WrappedBDX w2 = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
 
@@ -404,7 +404,7 @@ contract WrappedBDXTest is Test {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
+            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
         );
         WrappedBDX fresh = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
         uint256 max = fresh.NATIVE_RELEASE_MAX();
@@ -473,7 +473,7 @@ contract WrappedBDXTest is Test {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
+            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
         );
         p = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
         vm.startPrank(admin);
@@ -569,7 +569,7 @@ contract WrappedBDXTest is Test {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
+            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
         );
         WrappedBDX fresh = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
         bytes32 txid = keccak256("dep-unconfigured");
@@ -694,7 +694,7 @@ contract WrappedBDXTest is Test {
         w.setGuardian(committee);
 
         vm.expectEmit(true, true, false, false, address(w));
-        emit WrappedBDX.GuardianSet(address(0), guardianAddr);
+        emit WrappedBDX.GuardianSet(address(0x9A4D), guardianAddr);
         w.setGuardian(guardianAddr);
         vm.stopPrank();
         assertEq(w.guardian(), guardianAddr);
@@ -909,28 +909,29 @@ contract WrappedBDXTest is Test {
                     PER_TX_MAX,
                     2 * WINDOW_CAP - 1,
                     EPOCH_SECONDS,
-                    ROTATE_TIMELOCK
+                    ROTATE_TIMELOCK,
+                    address(0x9A4D)
                 )
             ),
             // zero window cap
             abi.encodeCall(
                 WrappedBDX.initialize,
-                (admin, committee, 0, 0, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
+                (admin, committee, 0, 0, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
             ),
             // zero per-tx max
             abi.encodeCall(
                 WrappedBDX.initialize,
-                (admin, committee, WINDOW_CAP, 0, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
+                (admin, committee, WINDOW_CAP, 0, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
             ),
             // zero window length
             abi.encodeCall(
                 WrappedBDX.initialize,
-                (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, 0, ROTATE_TIMELOCK)
+                (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, 0, ROTATE_TIMELOCK, address(0x9A4D))
             ),
             // zero challenge window
             abi.encodeCall(
                 WrappedBDX.initialize,
-                (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, 0)
+                (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, 0, address(0x9A4D))
             )
         ];
         bytes4[5] memory why = [
@@ -1272,7 +1273,7 @@ contract WrappedBDXTest is Test {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (admin, admin, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
+            (admin, admin, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
         );
         vm.expectRevert(WrappedBDX.BadSignerAddress.selector);
         new ERC1967Proxy(address(impl), init);

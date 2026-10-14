@@ -28,8 +28,9 @@ CHAIN=$(cast chain-id --rpc-url "$RPC")
 
 say "deploy a drill proxy (outgoing committee = $OLD_ADDR)"
 IMPL=$(forge create src/WrappedBDX.sol:WrappedBDX --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" --broadcast --json 2>/dev/null | tr -d ' \n' | sed -n 's/.*"deployedTo":"\([^"]*\)".*/\1/p')
-INIT=$(cast calldata 'initialize(address,address,uint256,uint256,uint256,uint256,uint256)' \
-  "$DEPLOYER" "$OLD_ADDR" 10000000000000 1000000000000 100000000000000 86400 3600)
+INIT=$(cast calldata 'initialize(address,address,uint256,uint256,uint256,uint256,uint256,address)' \
+  "$DEPLOYER" "$OLD_ADDR" 10000000000000 1000000000000 100000000000000 86400 3600 \
+  0xa0Ee7A142d267C1f36714E4a8F75612F20a79720)
 PROXY=$(forge create lib/openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Proxy.sol:ERC1967Proxy \
   --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" --broadcast --json \
   --constructor-args "$IMPL" "$INIT" 2>/dev/null | tr -d ' \n' | sed -n 's/.*"deployedTo":"\([^"]*\)".*/\1/p')

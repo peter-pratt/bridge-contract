@@ -233,6 +233,11 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     /// @param bondBackingCapLimit_ Ceiling reflecting the L1 bond backing (bond-before-caps).
     /// @param epochSeconds_        Fixed calendar-window length (e.g. 86400 for daily).
     /// @param rotateTimelock_      H.6 rotation challenge-window duration.
+    /// @param guardian_            Pause and rotation-veto authority from the first block.
+    ///        Set here rather than by a later timelocked `setGuardian`: until it lands, a
+    ///        pause or a veto waits the timelock's delay, which can outlast a rotation's
+    ///        challenge window. In the timelock deployment the guardian is also the
+    ///        timelock's canceller, so it can stop any scheduled admin operation too.
     function initialize(
         address admin_,
         address initialSigner,
@@ -240,12 +245,14 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         uint256 perTxMax_,
         uint256 bondBackingCapLimit_,
         uint256 epochSeconds_,
-        uint256 rotateTimelock_
+        uint256 rotateTimelock_,
+        address guardian_
     ) external initializer {
-        if (admin_ == address(0) || initialSigner == address(0)) {
+        if (admin_ == address(0) || initialSigner == address(0) || guardian_ == address(0)) {
             revert ZeroAddress();
         }
         if (initialSigner == admin_) revert BadSignerAddress();
+        if (guardian_ == admin_ || guardian_ == initialSigner) revert BadGuardian();
         // A zero window would divide by zero on every mint, and a zero challenge window
         // would let a rotation activate in the block it is proposed, before anyone can veto.
         if (epochSeconds_ == 0 || rotateTimelock_ == 0) revert InvalidConfiguration();
@@ -266,7 +273,10 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         rotateTimelock = rotateTimelock_;
         windowId = block.timestamp / epochSeconds_;
 
+        guardian = guardian_;
+
         emit AdminTransferred(address(0), admin_);
+        emit GuardianSet(address(0), guardian_);
         emit Rotated(initialSigner, 1);
         emit CapsSet(windowMintCap_, perTxMax_);
         emit BondBackingCapLimitSet(bondBackingCapLimit_);

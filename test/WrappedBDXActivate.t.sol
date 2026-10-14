@@ -42,7 +42,7 @@ contract WrappedBDXActivateTest is Test {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK)
+            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
         );
         w = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
         vm.warp(10 * EPOCH_SECONDS + 123);
