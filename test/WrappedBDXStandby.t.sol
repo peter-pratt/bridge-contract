@@ -290,6 +290,29 @@ contract WrappedBDXStandbyTest is Test {
         w.setStandby(extra, n, dl, sig);
     }
 
+    /// A pause ends a running takeover. Otherwise its clock kept running through the pause
+    /// and it could complete the moment the contract was unpaused.
+    function test_APauseEndsARunningTakeover() public {
+        _setStandby(livePk, standby);
+        w.beginStandbyTakeover(_beginSig(standbyPk));
+        vm.prank(guardian);
+        w.pause();
+        assertEq(w.takeoverStartedAt(), 0);
+        vm.warp(block.timestamp + 2 hours);
+        vm.prank(admin);
+        w.unpause();
+        bytes memory sig = _completeSig(standbyPk);
+        vm.expectRevert(WrappedBDX.NoTakeoverRunning.selector);
+        w.completeStandbyTakeover(sig);
+
+        // The standby can begin again, and waits the full delay.
+        w.beginStandbyTakeover(_beginSig(standbyPk));
+        uint256 readyAt = block.timestamp + w.standbyTakeoverDelayOrDefault();
+        sig = _completeSig(standbyPk);
+        vm.expectRevert(abi.encodeWithSelector(WrappedBDX.TakeoverNotReady.selector, readyAt));
+        w.completeStandbyTakeover(sig);
+    }
+
     /// After the takeover the old key cannot mint, and the standby can.
     function test_AfterTheTakeoverOnlyTheStandbyMints() public {
         _setStandby(livePk, standby);

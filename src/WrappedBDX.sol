@@ -684,9 +684,16 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     // Admin (H.4) — pause, break-glass signer set, caps, upgrade. All admin-only.
     // =================================================================================
     /// @notice Emergency stop. The guardian can pause at once; resuming is admin-only.
+    ///         A pause also ends any running standby takeover: a takeover cannot complete
+    ///         while paused, but its clock would keep running and it could complete the
+    ///         moment the contract is unpaused.
     function pause() external onlyGuardianOrAdmin {
         _pause();
         emit Paused_(msg.sender);
+        if (takeoverStartedAt != 0) {
+            takeoverStartedAt = 0;
+            emit StandbyTakeoverCancelled(takeoverNonce, msg.sender);
+        }
     }
 
     function unpause() external onlyAdmin {
