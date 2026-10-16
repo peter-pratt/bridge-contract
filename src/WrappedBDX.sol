@@ -179,6 +179,11 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     uint256 public takeoverStartedAt;
     /// @notice The wait before a begun takeover may complete; 0 means the default.
     uint256 public standbyTakeoverDelay;
+    /// @notice Keys that can never be named standby: every standby once named, and every
+    ///         mint key once replaced. Their holders may have left the bridge (a member's
+    ///         bond unlocks two hand-overs after it asks to leave); a standby named again
+    ///         after that would give a share of a live failover key to people with no bond.
+    mapping(address => bool) public retiredKey;
 
     // --- Events ----------------------------------------------------------------------
     event Minted(
@@ -235,6 +240,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     error NoTakeoverRunning();
     error TakeoverNotReady(uint256 readyAt);
     error BadTakeoverDelay();
+    error StandbyKeyRetired();
     error CapAboveBondBacking();
     error BackingBelowExposure();
     error InvalidConfiguration();
@@ -607,6 +613,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         );
         if (ECDSA.recover(digest, incomingSig) != pendingSigner) revert IncomingNotReady();
 
+        retiredKey[currentSigner] = true;
         currentSigner = pendingSigner;
         keyEpoch = pendingKeyEpoch;
         _clearStandby();
@@ -661,6 +668,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     ///         vs. self-authorized hand-off) stays visible on-chain for audit/telemetry.
     function breakGlassSetSigner(address newSigner, uint64 newKeyEpoch) external onlyAdmin {
         _checkNextKey(newSigner, newKeyEpoch);
+        retiredKey[currentSigner] = true;
         currentSigner = newSigner;
         keyEpoch = newKeyEpoch;
         delete pendingSigner;
@@ -808,9 +816,13 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         whenNotPaused
     {
         if (newStandby == address(0)) revert ZeroAddress();
-        if (newStandby == currentSigner || newStandby == admin || newStandby == guardian) {
+        if (
+            newStandby == currentSigner || newStandby == pendingSigner || newStandby == admin
+                || newStandby == guardian || isSigner[newStandby]
+        ) {
             revert BadSignerAddress();
         }
+        if (retiredKey[newStandby]) revert StandbyKeyRetired();
         // forge-lint: disable-next-line(block-timestamp)
         if (block.timestamp > deadline) revert RotationAuthorizationExpired();
         if (nonce != rotationNonce + 1) revert BadRotationNonce();
@@ -819,6 +831,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         );
         if (ECDSA.recover(digest, currentSig) != currentSigner) revert BadSigner();
         rotationNonce = nonce;
+        retiredKey[newStandby] = true;
         standbySigner = newStandby;
         takeoverStartedAt = 0;
         emit StandbySet(newStandby, keyEpoch);
@@ -870,6 +883,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
             abi.encode(TAKEOVER_COMPLETE_TAG, block.chainid, address(this), nextEpoch, standby)
         );
         if (ECDSA.recover(digest, standbySig) != standby) revert IncomingNotReady();
+        retiredKey[currentSigner] = true;
         currentSigner = standby;
         keyEpoch = nextEpoch;
         // A rotation the silent key had staged can never activate now.
@@ -908,6 +922,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     ///      use ERC-7201 namespaced storage and need no gap). Reduced 40 -> 33 -> 30: every
     ///      new variable was appended, `rotationNonce` packed into `admin`'s spare bytes,
     ///      `beldexNetwork` with its flag into one slot, and `standbySigner` with
-    ///      `takeoverNonce`, so every pre-existing slot keeps its index.
-    uint256[30] private __gap;
+    ///      `takeoverNonce`, so every pre-existing slot keeps its index. 30 -> 29 for
+    ///      `retiredKey`.
+    uint256[29] private __gap;
 }

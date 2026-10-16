@@ -227,6 +227,69 @@ contract WrappedBDXStandbyTest is Test {
         assertEq(w.currentSigner(), standby);
     }
 
+    function _standbySig(uint256 signerPk, address s) internal view returns (uint64, uint256, bytes memory) {
+        uint64 nonce = w.rotationNonce() + 1;
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 d = keccak256(
+            abi.encode(w.STANDBY_TAG(), block.chainid, address(w), w.keyEpoch(), s, nonce, deadline)
+        );
+        return (nonce, deadline, _sign(signerPk, d));
+    }
+
+    /// A standby can be named once. Its holders may leave once it is replaced, so naming
+    /// it again would hand a live failover key back to people who may have no bond.
+    function test_AStandbyCanBeNamedOnlyOnce() public {
+        _setStandby(livePk, standby);
+        _setStandby(livePk, vm.addr(otherPk));
+        (uint64 n, uint256 dl, bytes memory sig) = _standbySig(livePk, standby);
+        vm.expectRevert(WrappedBDX.StandbyKeyRetired.selector);
+        w.setStandby(standby, n, dl, sig);
+    }
+
+    /// Neither a standby cleared by a key change nor a replaced mint key can come back as
+    /// the standby of the key that follows.
+    function test_RetiredKeysNeverReturnAsStandby() public {
+        _setStandby(livePk, standby);
+        uint256 nextPk = 0x2E7;
+        vm.prank(admin);
+        w.breakGlassSetSigner(vm.addr(nextPk), 2);
+        assertTrue(w.retiredKey(live), "the replaced mint key is retired");
+
+        (uint64 n, uint256 dl, bytes memory sig) = _standbySig(nextPk, standby);
+        vm.expectRevert(WrappedBDX.StandbyKeyRetired.selector);
+        w.setStandby(standby, n, dl, sig);
+        (n, dl, sig) = _standbySig(nextPk, live);
+        vm.expectRevert(WrappedBDX.StandbyKeyRetired.selector);
+        w.setStandby(live, n, dl, sig);
+
+        // A fresh key is fine.
+        _setStandby(nextPk, vm.addr(otherPk));
+        assertEq(w.standbySigner(), vm.addr(otherPk));
+    }
+
+    /// After a takeover the silent key it replaced is retired too.
+    function test_TheKeyATakeoverReplacedIsRetired() public {
+        _setStandby(livePk, standby);
+        w.beginStandbyTakeover(_beginSig(standbyPk));
+        vm.warp(block.timestamp + 1 hours);
+        w.completeStandbyTakeover(_completeSig(standbyPk));
+        assertTrue(w.retiredKey(live));
+        (uint64 n, uint256 dl, bytes memory sig) = _standbySig(standbyPk, live);
+        vm.expectRevert(WrappedBDX.StandbyKeyRetired.selector);
+        w.setStandby(live, n, dl, sig);
+    }
+
+    /// The incoming key of a pending rotation and a break-glass signer are mint keys
+    /// already; neither may double as the standby.
+    function test_TheStandbyIsNeverAnotherMintKey() public {
+        address extra = vm.addr(0xE47);
+        vm.prank(admin);
+        w.addSigner(extra);
+        (uint64 n, uint256 dl, bytes memory sig) = _standbySig(livePk, extra);
+        vm.expectRevert(WrappedBDX.BadSignerAddress.selector);
+        w.setStandby(extra, n, dl, sig);
+    }
+
     /// After the takeover the old key cannot mint, and the standby can.
     function test_AfterTheTakeoverOnlyTheStandbyMints() public {
         _setStandby(livePk, standby);
