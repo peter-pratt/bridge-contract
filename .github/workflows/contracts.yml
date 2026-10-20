@@ -1,0 +1,29 @@
+name: contracts
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          # The version the tests and the storage-layout snapshot were made with.
+          version: v1.7.1
+
+      - name: Build
+        run: forge build --sizes
+
+      - name: Test
+        run: forge test -vvv
+
+      # WrappedBDX sits behind a UUPS proxy: an upgrade that moves, retypes or inserts a
+      # storage variable corrupts the live state. Only appends paid for from __gap pass.
+      - name: Storage layout is upgrade-safe
+        run: python3 script/check-storage-layout.py

@@ -1,0 +1,226 @@
+[
+  {
+    "label": "currentSigner",
+    "slot": 0,
+    "offset": 0,
+    "type": "t_address",
+    "bytes": 20
+  },
+  {
+    "label": "keyEpoch",
+    "slot": 0,
+    "offset": 20,
+    "type": "t_uint64",
+    "bytes": 8
+  },
+  {
+    "label": "isSigner",
+    "slot": 1,
+    "offset": 0,
+    "type": "t_mapping(t_address,t_bool)",
+    "bytes": 32
+  },
+  {
+    "label": "pendingSigner",
+    "slot": 2,
+    "offset": 0,
+    "type": "t_address",
+    "bytes": 20
+  },
+  {
+    "label": "pendingKeyEpoch",
+    "slot": 2,
+    "offset": 20,
+    "type": "t_uint64",
+    "bytes": 8
+  },
+  {
+    "label": "pendingActivateAt",
+    "slot": 3,
+    "offset": 0,
+    "type": "t_uint256",
+    "bytes": 32
+  },
+  {
+    "label": "rotationVetoed",
+    "slot": 4,
+    "offset": 0,
+    "type": "t_bool",
+    "bytes": 1
+  },
+  {
+    "label": "rotateTimelock",
+    "slot": 5,
+    "offset": 0,
+    "type": "t_uint256",
+    "bytes": 32
+  },
+  {
+    "label": "processedDeposits",
+    "slot": 6,
+    "offset": 0,
+    "type": "t_mapping(t_bytes32,t_bool)",
+    "bytes": 32
+  },
+  {
+    "label": "epochSeconds",
+    "slot": 7,
+    "offset": 0,
+    "type": "t_uint256",
+    "bytes": 32
+  },
+  {
+    "label": "windowId",
+    "slot": 8,
+    "offset": 0,
+    "type": "t_uint256",
+    "bytes": 32
+  },
+  {
+    "label": "windowMinted",
+    "slot": 9,
+    "offset": 0,
+    "type": "t_uint256",
+    "bytes": 32
+  },
+  {
+    "label": "windowMintCap",
+    "slot": 10,
+    "offset": 0,
+    "type": "t_uint256",
+    "bytes": 32
+  },
+  {
+    "label": "perTxMax",
+    "slot": 11,
+    "offset": 0,
+    "type": "t_uint256",
+    "bytes": 32
+  },
+  {
+    "label": "bondBackingCapLimit",
+    "slot": 12,
+    "offset": 0,
+    "type": "t_uint256",
+    "bytes": 32
+  },
+  {
+    "label": "admin",
+    "slot": 13,
+    "offset": 0,
+    "type": "t_address",
+    "bytes": 20
+  },
+  {
+    "label": "rotationNonce",
+    "slot": 13,
+    "offset": 20,
+    "type": "t_uint64",
+    "bytes": 8
+  },
+  {
+    "label": "vetoedProposals",
+    "slot": 14,
+    "offset": 0,
+    "type": "t_mapping(t_bytes32,t_bool)",
+    "bytes": 32
+  },
+  {
+    "label": "pendingAdmin",
+    "slot": 15,
+    "offset": 0,
+    "type": "t_address",
+    "bytes": 20
+  },
+  {
+    "label": "signerEpoch",
+    "slot": 16,
+    "offset": 0,
+    "type": "t_mapping(t_address,t_uint64)",
+    "bytes": 32
+  },
+  {
+    "label": "minRedeemAmount",
+    "slot": 17,
+    "offset": 0,
+    "type": "t_uint256",
+    "bytes": 32
+  },
+  {
+    "label": "beldexNetwork",
+    "slot": 18,
+    "offset": 0,
+    "type": "t_uint8",
+    "bytes": 1
+  },
+  {
+    "label": "beldexNetworkConfigured",
+    "slot": 18,
+    "offset": 1,
+    "type": "t_bool",
+    "bytes": 1
+  },
+  {
+    "label": "redemptionFee",
+    "slot": 19,
+    "offset": 0,
+    "type": "t_uint256",
+    "bytes": 32
+  },
+  {
+    "label": "guardian",
+    "slot": 20,
+    "offset": 0,
+    "type": "t_address",
+    "bytes": 20
+  },
+  {
+    "label": "standbySigner",
+    "slot": 21,
+    "offset": 0,
+    "type": "t_address",
+    "bytes": 20
+  },
+  {
+    "label": "takeoverNonce",
+    "slot": 21,
+    "offset": 20,
+    "type": "t_uint64",
+    "bytes": 8
+  },
+  {
+    "label": "takeoverStartedAt",
+    "slot": 22,
+    "offset": 0,
+    "type": "t_uint256",
+    "bytes": 32
+  },
+  {
+    "label": "standbyTakeoverDelay",
+    "slot": 23,
+    "offset": 0,
+    "type": "t_uint256",
+    "bytes": 32
+  },
+  {
+    "label": "retiredKey",
+    "slot": 24,
+    "offset": 0,
+    "type": "t_mapping(t_address,t_bool)",
+    "bytes": 32
+  },
+  {
+    "label": "takeoverCooldownUntil",
+    "slot": 25,
+    "offset": 0,
+    "type": "t_uint256",
+    "bytes": 32
+  },
+  {
+    "label": "__gap",
+    "slot": 26,
+    "offset": 0,
+    "type": "t_array(t_uint256)28_storage",
+    "bytes": 896
+  }
+]

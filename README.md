@@ -31,6 +31,18 @@ forge test -vvv
 
 Pinned to **OpenZeppelin v5** and **solc 0.8.24** (`foundry.toml`).
 
+### Storage layout
+
+WrappedBDX sits behind a UUPS proxy, so an upgrade must keep every existing storage
+variable where it is. `storage-layout/WrappedBDX.json` is the layout upgrades are checked
+against, and CI (`.github/workflows/contracts.yml`) runs:
+
+```bash
+python3 script/check-storage-layout.py            # every variable keeps slot, offset, type;
+                                                  # new ones only appended, paid for from __gap
+python3 script/check-storage-layout.py --update   # after an intended, passing change
+```
+
 ## The one byte-level invariant that matters
 
 The mint digest is
