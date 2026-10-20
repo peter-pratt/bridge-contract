@@ -199,6 +199,10 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     event StandbySet(address indexed standby, uint64 forKeyEpoch);
     event StandbyTakeoverStarted(address indexed standby, uint64 takeoverNonce, uint256 readyAt);
     event StandbyTakeoverCancelled(uint64 takeoverNonce, address by);
+    /// @notice A rotation that was pending when the key was replaced by other means (a
+    ///         standby takeover or break-glass). It can never activate; propose it again
+    ///         under the new key if it is still wanted.
+    event PendingRotationDropped(address pendingSigner, uint64 pendingKeyEpoch);
     event StandbyTakeoverCompleted(address indexed newSigner, uint64 newKeyEpoch);
     event StandbyTakeoverDelaySet(uint256 delay);
     event RotationVetoed(address indexed pendingSigner, uint64 pendingKeyEpoch);
@@ -676,6 +680,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         retiredKey[currentSigner] = true;
         currentSigner = newSigner;
         keyEpoch = newKeyEpoch;
+        _dropPendingRotation();
         delete pendingSigner;
         delete pendingKeyEpoch;
         delete pendingActivateAt;
@@ -896,6 +901,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         currentSigner = standby;
         keyEpoch = nextEpoch;
         // A rotation the silent key had staged can never activate now.
+        _dropPendingRotation();
         delete pendingSigner;
         delete pendingKeyEpoch;
         delete pendingActivateAt;
@@ -916,6 +922,11 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     function standbyTakeoverDelayOrDefault() public view returns (uint256) {
         uint256 d = standbyTakeoverDelay;
         return d == 0 ? DEFAULT_STANDBY_TAKEOVER_DELAY : d;
+    }
+
+    /// @dev Announce a pending rotation the caller is about to delete.
+    function _dropPendingRotation() internal {
+        if (pendingSigner != address(0)) emit PendingRotationDropped(pendingSigner, pendingKeyEpoch);
     }
 
     /// @dev A takeover ended before completing: by the live key, the guardian or a pause.

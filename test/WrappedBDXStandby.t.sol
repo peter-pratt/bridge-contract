@@ -343,6 +343,28 @@ contract WrappedBDXStandbyTest is Test {
         assertGt(w.takeoverStartedAt(), 0, "after the cooldown it can begin");
     }
 
+    /// A takeover drops the rotation the silent key had staged, and says so: the incoming
+    /// key can never activate, and watchers waiting on it learn why.
+    function test_ATakeoverAnnouncesTheRotationItDrops() public {
+        _setStandby(livePk, standby);
+        address next = vm.addr(0x2E7);
+        uint64 n = w.rotationNonce() + 1;
+        bytes32 d = keccak256(
+            abi.encode(w.ROTATE_TAG(), block.chainid, address(w), uint64(2), next, n, type(uint256).max)
+        );
+        w.rotateSigner(next, 2, n, type(uint256).max, _sign(livePk, d));
+        assertEq(w.pendingSigner(), next);
+
+        w.beginStandbyTakeover(_beginSig(standbyPk));
+        vm.warp(block.timestamp + w.standbyTakeoverDelayOrDefault());
+        bytes memory sig = _completeSig(standbyPk);
+        vm.expectEmit(false, false, false, true, address(w));
+        emit WrappedBDX.PendingRotationDropped(next, 2);
+        w.completeStandbyTakeover(sig);
+        assertEq(w.pendingSigner(), address(0));
+        assertEq(w.currentSigner(), standby);
+    }
+
     /// After the takeover the old key cannot mint, and the standby can.
     function test_AfterTheTakeoverOnlyTheStandbyMints() public {
         _setStandby(livePk, standby);
