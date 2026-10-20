@@ -184,6 +184,10 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     ///         bond unlocks two hand-overs after it asks to leave); a standby named again
     ///         after that would give a share of a live failover key to people with no bond.
     mapping(address => bool) public retiredKey;
+    /// @notice No takeover may begin before this time. Set one delay ahead whenever a
+    ///         takeover is cancelled, vetoed or ended by a pause, so a standby cannot
+    ///         begin again at once and make the live key sign a cancel every block.
+    uint256 public takeoverCooldownUntil;
 
     // --- Events ----------------------------------------------------------------------
     event Minted(
@@ -241,6 +245,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     error TakeoverNotReady(uint256 readyAt);
     error BadTakeoverDelay();
     error StandbyKeyRetired();
+    error TakeoverCoolingDown(uint256 until);
     error CapAboveBondBacking();
     error BackingBelowExposure();
     error InvalidConfiguration();
@@ -690,10 +695,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     function pause() external onlyGuardianOrAdmin {
         _pause();
         emit Paused_(msg.sender);
-        if (takeoverStartedAt != 0) {
-            takeoverStartedAt = 0;
-            emit StandbyTakeoverCancelled(takeoverNonce, msg.sender);
-        }
+        if (takeoverStartedAt != 0) _endTakeover();
     }
 
     function unpause() external onlyAdmin {
@@ -840,7 +842,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         rotationNonce = nonce;
         retiredKey[newStandby] = true;
         standbySigner = newStandby;
-        takeoverStartedAt = 0;
+        if (takeoverStartedAt != 0) _endTakeover();
         emit StandbySet(newStandby, keyEpoch);
     }
 
@@ -849,6 +851,8 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         address standby = standbySigner;
         if (standby == address(0)) revert NoStandby();
         if (takeoverStartedAt != 0) revert TakeoverAlreadyRunning();
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp < takeoverCooldownUntil) revert TakeoverCoolingDown(takeoverCooldownUntil);
         bytes32 digest = keccak256(
             abi.encode(TAKEOVER_BEGIN_TAG, block.chainid, address(this), keyEpoch, standby, takeoverNonce + 1)
         );
@@ -865,15 +869,13 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
             abi.encode(TAKEOVER_CANCEL_TAG, block.chainid, address(this), keyEpoch, takeoverNonce)
         );
         if (ECDSA.recover(digest, currentSig) != currentSigner) revert BadSigner();
-        takeoverStartedAt = 0;
-        emit StandbyTakeoverCancelled(takeoverNonce, msg.sender);
+        _endTakeover();
     }
 
     /// @notice The guardian (or admin) cancels a takeover it judges unwarranted.
     function vetoStandbyTakeover() external onlyGuardianOrAdmin {
         if (takeoverStartedAt == 0) revert NoTakeoverRunning();
-        takeoverStartedAt = 0;
-        emit StandbyTakeoverCancelled(takeoverNonce, msg.sender);
+        _endTakeover();
     }
 
     /// @notice After the delay, the standby becomes the mint key at the next key epoch. Its
@@ -916,6 +918,14 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         return d == 0 ? DEFAULT_STANDBY_TAKEOVER_DELAY : d;
     }
 
+    /// @dev A takeover ended before completing: by the live key, the guardian or a pause.
+    ///      The next one waits a full delay, so cancels cannot be forced back to back.
+    function _endTakeover() internal {
+        takeoverStartedAt = 0;
+        takeoverCooldownUntil = block.timestamp + standbyTakeoverDelayOrDefault();
+        emit StandbyTakeoverCancelled(takeoverNonce, msg.sender);
+    }
+
     /// @dev A standby belongs to the key that named it; any key change clears it.
     function _clearStandby() internal {
         delete standbySigner;
@@ -930,6 +940,6 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     ///      new variable was appended, `rotationNonce` packed into `admin`'s spare bytes,
     ///      `beldexNetwork` with its flag into one slot, and `standbySigner` with
     ///      `takeoverNonce`, so every pre-existing slot keeps its index. 30 -> 29 for
-    ///      `retiredKey`.
-    uint256[29] private __gap;
+    ///      `retiredKey`, 29 -> 28 for `takeoverCooldownUntil`.
+    uint256[28] private __gap;
 }

@@ -313,6 +313,36 @@ contract WrappedBDXStandbyTest is Test {
         w.completeStandbyTakeover(sig);
     }
 
+    /// After a cancel, a veto or a pause, the standby must wait a full delay before
+    /// beginning again, so it cannot make the live key sign a cancel every block.
+    function test_ACancelledTakeoverCoolsDownForADelay() public {
+        _setStandby(livePk, standby);
+        uint256 delay = w.standbyTakeoverDelayOrDefault();
+        for (uint256 i = 0; i < 3; i++) {
+            w.beginStandbyTakeover(_beginSig(standbyPk));
+            if (i == 0) {
+                w.cancelStandbyTakeover(_cancelSig(livePk));
+            } else if (i == 1) {
+                vm.prank(guardian);
+                w.vetoStandbyTakeover();
+            } else {
+                vm.prank(guardian);
+                w.pause();
+                vm.prank(admin);
+                w.unpause();
+            }
+            uint256 until = block.timestamp + delay;
+            assertEq(w.takeoverCooldownUntil(), until);
+            bytes memory sig = _beginSig(standbyPk);
+            vm.warp(until - 1);
+            vm.expectRevert(abi.encodeWithSelector(WrappedBDX.TakeoverCoolingDown.selector, until));
+            w.beginStandbyTakeover(sig);
+            vm.warp(until);
+        }
+        w.beginStandbyTakeover(_beginSig(standbyPk));
+        assertGt(w.takeoverStartedAt(), 0, "after the cooldown it can begin");
+    }
+
     /// After the takeover the old key cannot mint, and the standby can.
     function test_AfterTheTakeoverOnlyTheStandbyMints() public {
         _setStandby(livePk, standby);
