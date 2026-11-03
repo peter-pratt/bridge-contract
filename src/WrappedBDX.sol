@@ -783,6 +783,9 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         emit MinRedeemAmountSet(newMin);
     }
 
+    /// @notice Nominate a new admin. The transfer only completes when `newAdmin` calls
+    ///         `acceptAdmin`, so a mistyped or uncontrolled destination cannot strand
+    ///         governance (pause, veto, break-glass and upgrade authority).
     function transferAdmin(address newAdmin) external onlyAdmin {
         if (newAdmin == address(0)) revert ZeroAddress();
         // Governance never passes to a mint key: the admin could then mint.
