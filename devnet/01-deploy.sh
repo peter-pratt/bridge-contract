@@ -62,7 +62,9 @@ say "anvil"
 if cast chain-id --rpc-url "$RPC" >/dev/null 2>&1; then
   echo "already up at $RPC"
 else
-  nohup anvil --host 127.0.0.1 --port 8545 --chain-id 31337 \
+  # --block-time: the standby takeover reads the chain's clock from its latest block, and an
+  # idle anvil that mines only on a transaction stops that clock.
+  nohup anvil --host 127.0.0.1 --port 8545 --chain-id 31337 --block-time 12 \
     > devnet/anvil.log 2>&1 &
   echo $! > devnet/anvil.pid
   for _ in $(seq 1 40); do
