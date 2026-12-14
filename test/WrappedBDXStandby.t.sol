@@ -343,26 +343,95 @@ contract WrappedBDXStandbyTest is Test {
         assertGt(w.takeoverStartedAt(), 0, "after the cooldown it can begin");
     }
 
-    /// A takeover drops the rotation the silent key had staged, and says so: the incoming
-    /// key can never activate, and watchers waiting on it learn why.
-    function test_ATakeoverAnnouncesTheRotationItDrops() public {
-        _setStandby(livePk, standby);
-        address next = vm.addr(0x2E7);
+    function _stageRotation(address next) internal {
         uint64 n = w.rotationNonce() + 1;
         bytes32 d = keccak256(
-            abi.encode(w.ROTATE_TAG(), block.chainid, address(w), uint64(2), next, n, type(uint256).max)
+            abi.encode(w.ROTATE_TAG(), block.chainid, address(w), w.keyEpoch() + 1, next, n, type(uint256).max)
         );
-        w.rotateSigner(next, 2, n, type(uint256).max, _sign(livePk, d));
+        w.rotateSigner(next, w.keyEpoch() + 1, n, type(uint256).max, _sign(livePk, d));
+    }
+
+    function _activateSig(uint256 pk) internal view returns (bytes memory) {
+        bytes32 d = keccak256(
+            abi.encode(w.ACTIVATE_TAG(), block.chainid, address(w), w.pendingKeyEpoch(), w.pendingSigner())
+        );
+        return _sign(pk, d);
+    }
+
+    /// G3-1: a staged rotation is the live key handing over, so the standby it named cannot
+    /// begin a takeover against it. Here the takeover delay (1 minute) is far shorter than the
+    /// rotation's challenge window (2 days), the race the old order lost: consensus's
+    /// successor still becomes the key.
+    function test_ATakeoverCannotBeginWhileARotationIsPending() public {
+        _setStandby(livePk, standby);
+        vm.prank(admin);
+        w.setStandbyTakeoverDelay(1 minutes);
+        uint256 nextPk = 0x2E7;
+        address next = vm.addr(nextPk);
+        _stageRotation(next);
+
+        bytes memory begin = _beginSig(standbyPk);
+        vm.expectRevert(WrappedBDX.RotationAlreadyPending.selector);
+        w.beginStandbyTakeover(begin);
+
+        vm.warp(block.timestamp + w.rotateTimelock());
+        w.activateRotation(_activateSig(nextPk));
+        assertEq(w.currentSigner(), next, "the successor consensus chose");
+        assertEq(w.standbySigner(), address(0), "the old key's standby is gone with it");
+    }
+
+    /// Once the rotation is vetoed, nothing is handing over, and a silent key can be
+    /// replaced again.
+    function test_ATakeoverMayBeginOnceTheRotationIsVetoed() public {
+        _setStandby(livePk, standby);
+        _stageRotation(vm.addr(0x2E7));
+        vm.prank(guardian);
+        w.vetoRotation();
+        w.beginStandbyTakeover(_beginSig(standbyPk));
+        assertGt(w.takeoverStartedAt(), 0);
+    }
+
+    /// G3-1, the other order: a takeover is running, then the live key stages a rotation.
+    /// Signing it proves the key is alive, so the takeover ends (and cools down) and can
+    /// never complete; the rotation activates.
+    function test_StagingARotationEndsARunningTakeover() public {
+        _setStandby(livePk, standby);
+        vm.prank(admin);
+        w.setStandbyTakeoverDelay(1 minutes);
+        w.beginStandbyTakeover(_beginSig(standbyPk));
+        uint64 takeover = w.takeoverNonce();
+
+        uint256 nextPk = 0x2E7;
+        address next = vm.addr(nextPk);
+        vm.expectEmit(false, false, false, true, address(w));
+        emit WrappedBDX.StandbyTakeoverCancelled(takeover, address(this));
+        _stageRotation(next);
+        assertEq(w.takeoverStartedAt(), 0);
+        assertEq(w.takeoverCooldownUntil(), block.timestamp + 1 minutes);
+
+        vm.warp(block.timestamp + 1 minutes);
+        bytes memory complete = _completeSig(standbyPk);
+        vm.expectRevert(WrappedBDX.NoTakeoverRunning.selector);
+        w.completeStandbyTakeover(complete);
+
+        vm.warp(block.timestamp + w.rotateTimelock());
+        w.activateRotation(_activateSig(nextPk));
+        assertEq(w.currentSigner(), next);
+    }
+
+    /// A break-glass announces the rotation it drops, so watchers do not wait for it.
+    function test_ABreakGlassAnnouncesTheRotationItDrops() public {
+        address next = vm.addr(0x2E7);
+        _stageRotation(next);
         assertEq(w.pendingSigner(), next);
 
-        w.beginStandbyTakeover(_beginSig(standbyPk));
-        vm.warp(block.timestamp + w.standbyTakeoverDelayOrDefault());
-        bytes memory sig = _completeSig(standbyPk);
+        address rescue = vm.addr(0x5E5C);
         vm.expectEmit(false, false, false, true, address(w));
         emit WrappedBDX.PendingRotationDropped(next, 2);
-        w.completeStandbyTakeover(sig);
+        vm.prank(admin);
+        w.breakGlassSetSigner(rescue, 2);
         assertEq(w.pendingSigner(), address(0));
-        assertEq(w.currentSigner(), standby);
+        assertEq(w.currentSigner(), rescue);
     }
 
     /// After the takeover the old key cannot mint, and the standby can.

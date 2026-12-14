@@ -569,6 +569,11 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         pendingSigner = newSigner;
         pendingKeyEpoch = newKeyEpoch;
         pendingActivateAt = block.timestamp + rotateTimelock;
+        // The live key just signed, so it is not silent: a takeover running against it ends,
+        // as a cancel would end it. Otherwise the standby (named by this outgoing key) could
+        // complete first and discard the successor consensus chose. The L1 gateway orders
+        // them the same way: any owner-signed update cancels a running takeover there.
+        if (takeoverStartedAt != 0) _endTakeover();
         // Safe to clear now: `vetoedProposals` is the binding guard, and a rejected
         // (signer, epoch) already reverted above. This flag is only observability, and
         // must be reset or the first veto would block every later rotation forever.
@@ -859,6 +864,10 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         address standby = standbySigner;
         if (standby == address(0)) revert NoStandby();
         if (takeoverStartedAt != 0) revert TakeoverAlreadyRunning();
+        // A staged rotation is the live key handing over, not a silent key: its successor
+        // activates it, and activation drops this standby. A takeover may begin only once it
+        // has activated or been vetoed, so it can never race an honest hand-off.
+        if (pendingActivateAt != 0) revert RotationAlreadyPending();
         // forge-lint: disable-next-line(block-timestamp)
         if (block.timestamp < takeoverCooldownUntil) revert TakeoverCoolingDown(takeoverCooldownUntil);
         bytes32 digest = keccak256(
@@ -903,7 +912,8 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         retiredKey[currentSigner] = true;
         currentSigner = standby;
         keyEpoch = nextEpoch;
-        // A rotation the silent key had staged can never activate now.
+        // No rotation can be pending here (a takeover cannot begin during one, and staging
+        // one ends the takeover); kept so the invariant holds whatever changes around it.
         _dropPendingRotation();
         delete pendingSigner;
         delete pendingKeyEpoch;
