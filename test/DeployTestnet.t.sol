@@ -42,7 +42,8 @@ contract DeployTestnetTest is Test {
     }
 
     function test_TheProxyLandsWhereItWasComputed() public {
-        (address impl, address proxy) = script.predict(address(script), vm.getNonce(address(script)));
+        (address impl, address proxy) =
+            script.predict(address(script), vm.getNonce(address(script)));
         (WrappedBDX w, address i) = _deploy(_params());
         assertEq(address(w), proxy, "the pinned proxy address");
         assertEq(i, impl);
@@ -100,7 +101,9 @@ contract DeployTestnetTest is Test {
         script.check(address(w), impl, address(script), p);
 
         p = _params();
-        vm.expectRevert(abi.encodeWithSelector(DeployTestnet.Mismatch.selector, "implementation slot"));
+        vm.expectRevert(
+            abi.encodeWithSelector(DeployTestnet.Mismatch.selector, "implementation slot")
+        );
         script.check(address(w), address(0x1234), address(script), p);
 
         // A later pause shows up too.

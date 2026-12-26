@@ -31,7 +31,16 @@ contract WrappedBDXStandbyTest is Test {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (admin, live, 1_000_000 * COIN, 100_000 * COIN, 2_000_000 * COIN, 1 days, 2 days, guardian)
+            (
+                admin,
+                live,
+                1_000_000 * COIN,
+                100_000 * COIN,
+                2_000_000 * COIN,
+                1 days,
+                2 days,
+                guardian
+            )
         );
         w = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
         vm.warp(10 days + 123);
@@ -55,7 +64,12 @@ contract WrappedBDXStandbyTest is Test {
     function _beginSig(uint256 pk) internal view returns (bytes memory) {
         bytes32 d = keccak256(
             abi.encode(
-                w.TAKEOVER_BEGIN_TAG(), block.chainid, address(w), w.keyEpoch(), w.standbySigner(), w.takeoverNonce() + 1
+                w.TAKEOVER_BEGIN_TAG(),
+                block.chainid,
+                address(w),
+                w.keyEpoch(),
+                w.standbySigner(),
+                w.takeoverNonce() + 1
             )
         );
         return _sign(pk, d);
@@ -63,14 +77,22 @@ contract WrappedBDXStandbyTest is Test {
 
     function _cancelSig(uint256 pk) internal view returns (bytes memory) {
         bytes32 d = keccak256(
-            abi.encode(w.TAKEOVER_CANCEL_TAG(), block.chainid, address(w), w.keyEpoch(), w.takeoverNonce())
+            abi.encode(
+                w.TAKEOVER_CANCEL_TAG(), block.chainid, address(w), w.keyEpoch(), w.takeoverNonce()
+            )
         );
         return _sign(pk, d);
     }
 
     function _completeSig(uint256 pk) internal view returns (bytes memory) {
         bytes32 d = keccak256(
-            abi.encode(w.TAKEOVER_COMPLETE_TAG(), block.chainid, address(w), w.keyEpoch() + 1, w.standbySigner())
+            abi.encode(
+                w.TAKEOVER_COMPLETE_TAG(),
+                block.chainid,
+                address(w),
+                w.keyEpoch() + 1,
+                w.standbySigner()
+            )
         );
         return _sign(pk, d);
     }
@@ -140,7 +162,9 @@ contract WrappedBDXStandbyTest is Test {
         uint64 nonce = w.rotationNonce() + 1;
         uint256 deadline = block.timestamp + 1 hours;
         bytes32 d = keccak256(
-            abi.encode(w.STANDBY_TAG(), block.chainid, address(w), w.keyEpoch(), standby, nonce, deadline)
+            abi.encode(
+                w.STANDBY_TAG(), block.chainid, address(w), w.keyEpoch(), standby, nonce, deadline
+            )
         );
         vm.expectRevert(WrappedBDX.BadSigner.selector);
         w.setStandby(standby, nonce, deadline, _sign(otherPk, d));
@@ -198,7 +222,15 @@ contract WrappedBDXStandbyTest is Test {
             address bad = i == 0 ? live : (i == 1 ? admin : guardian);
             uint64 nonce = w.rotationNonce() + 1;
             bytes32 d = keccak256(
-                abi.encode(w.STANDBY_TAG(), block.chainid, address(w), w.keyEpoch(), bad, nonce, block.timestamp)
+                abi.encode(
+                    w.STANDBY_TAG(),
+                    block.chainid,
+                    address(w),
+                    w.keyEpoch(),
+                    bad,
+                    nonce,
+                    block.timestamp
+                )
             );
             bytes memory sig = _sign(livePk, d);
             vm.expectRevert(WrappedBDX.BadSignerAddress.selector);
@@ -227,7 +259,11 @@ contract WrappedBDXStandbyTest is Test {
         assertEq(w.currentSigner(), standby);
     }
 
-    function _standbySig(uint256 signerPk, address s) internal view returns (uint64, uint256, bytes memory) {
+    function _standbySig(uint256 signerPk, address s)
+        internal
+        view
+        returns (uint64, uint256, bytes memory)
+    {
         uint64 nonce = w.rotationNonce() + 1;
         uint256 deadline = block.timestamp + 1 hours;
         bytes32 d = keccak256(
@@ -346,14 +382,24 @@ contract WrappedBDXStandbyTest is Test {
     function _stageRotation(address next) internal {
         uint64 n = w.rotationNonce() + 1;
         bytes32 d = keccak256(
-            abi.encode(w.ROTATE_TAG(), block.chainid, address(w), w.keyEpoch() + 1, next, n, type(uint256).max)
+            abi.encode(
+                w.ROTATE_TAG(),
+                block.chainid,
+                address(w),
+                w.keyEpoch() + 1,
+                next,
+                n,
+                type(uint256).max
+            )
         );
         w.rotateSigner(next, w.keyEpoch() + 1, n, type(uint256).max, _sign(livePk, d));
     }
 
     function _activateSig(uint256 pk) internal view returns (bytes memory) {
         bytes32 d = keccak256(
-            abi.encode(w.ACTIVATE_TAG(), block.chainid, address(w), w.pendingKeyEpoch(), w.pendingSigner())
+            abi.encode(
+                w.ACTIVATE_TAG(), block.chainid, address(w), w.pendingKeyEpoch(), w.pendingSigner()
+            )
         );
         return _sign(pk, d);
     }
@@ -443,7 +489,9 @@ contract WrappedBDXStandbyTest is Test {
 
         address to = address(0xB0B);
         bytes32 txid = keccak256("after-takeover");
-        bytes32 d = keccak256(abi.encode(w.MINT_TAG(), block.chainid, address(w), to, 5 * COIN, txid, uint32(0)));
+        bytes32 d = keccak256(
+            abi.encode(w.MINT_TAG(), block.chainid, address(w), to, 5 * COIN, txid, uint32(0))
+        );
         vm.expectRevert(WrappedBDX.BadSigner.selector);
         w.mint(to, 5 * COIN, txid, 0, _sign(livePk, d));
         w.mint(to, 5 * COIN, txid, 0, _sign(standbyPk, d));
