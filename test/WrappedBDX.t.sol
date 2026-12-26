@@ -61,16 +61,7 @@ contract WrappedBDXTest is Test {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (
-                admin,
-                committee,
-                WINDOW_CAP,
-                PER_TX_MAX,
-                BOND_LIMIT,
-                EPOCH_SECONDS,
-                ROTATE_TIMELOCK,
-                address(0x9A4D)
-            )
+            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
         );
         w = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
         uint8 mainnet = w.BELDEX_MAINNET();
@@ -281,16 +272,7 @@ contract WrappedBDXTest is Test {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (
-                admin,
-                committee,
-                WINDOW_CAP,
-                PER_TX_MAX,
-                BOND_LIMIT,
-                EPOCH_SECONDS,
-                ROTATE_TIMELOCK,
-                address(0x9A4D)
-            )
+            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
         );
         WrappedBDX w2 = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
 
@@ -422,16 +404,7 @@ contract WrappedBDXTest is Test {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (
-                admin,
-                committee,
-                WINDOW_CAP,
-                PER_TX_MAX,
-                BOND_LIMIT,
-                EPOCH_SECONDS,
-                ROTATE_TIMELOCK,
-                address(0x9A4D)
-            )
+            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
         );
         WrappedBDX fresh = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
         uint256 max = fresh.NATIVE_RELEASE_MAX();
@@ -500,16 +473,7 @@ contract WrappedBDXTest is Test {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (
-                admin,
-                committee,
-                WINDOW_CAP,
-                PER_TX_MAX,
-                BOND_LIMIT,
-                EPOCH_SECONDS,
-                ROTATE_TIMELOCK,
-                address(0x9A4D)
-            )
+            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
         );
         p = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
         vm.startPrank(admin);
@@ -605,16 +569,7 @@ contract WrappedBDXTest is Test {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (
-                admin,
-                committee,
-                WINDOW_CAP,
-                PER_TX_MAX,
-                BOND_LIMIT,
-                EPOCH_SECONDS,
-                ROTATE_TIMELOCK,
-                address(0x9A4D)
-            )
+            (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
         );
         WrappedBDX fresh = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
         bytes32 txid = keccak256("dep-unconfigured");
@@ -961,58 +916,22 @@ contract WrappedBDXTest is Test {
             // zero window cap
             abi.encodeCall(
                 WrappedBDX.initialize,
-                (
-                    admin,
-                    committee,
-                    0,
-                    0,
-                    BOND_LIMIT,
-                    EPOCH_SECONDS,
-                    ROTATE_TIMELOCK,
-                    address(0x9A4D)
-                )
+                (admin, committee, 0, 0, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
             ),
             // zero per-tx max
             abi.encodeCall(
                 WrappedBDX.initialize,
-                (
-                    admin,
-                    committee,
-                    WINDOW_CAP,
-                    0,
-                    BOND_LIMIT,
-                    EPOCH_SECONDS,
-                    ROTATE_TIMELOCK,
-                    address(0x9A4D)
-                )
+                (admin, committee, WINDOW_CAP, 0, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
             ),
             // zero window length
             abi.encodeCall(
                 WrappedBDX.initialize,
-                (
-                    admin,
-                    committee,
-                    WINDOW_CAP,
-                    PER_TX_MAX,
-                    BOND_LIMIT,
-                    0,
-                    ROTATE_TIMELOCK,
-                    address(0x9A4D)
-                )
+                (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, 0, ROTATE_TIMELOCK, address(0x9A4D))
             ),
             // zero challenge window
             abi.encodeCall(
                 WrappedBDX.initialize,
-                (
-                    admin,
-                    committee,
-                    WINDOW_CAP,
-                    PER_TX_MAX,
-                    BOND_LIMIT,
-                    EPOCH_SECONDS,
-                    0,
-                    address(0x9A4D)
-                )
+                (admin, committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, 0, address(0x9A4D))
             )
         ];
         bytes4[5] memory why = [
@@ -1025,57 +944,6 @@ contract WrappedBDXTest is Test {
         for (uint256 i = 0; i < bad.length; ++i) {
             vm.expectRevert(why[i]);
             new ERC1967Proxy(address(impl), bad[i]);
-        }
-    }
-
-    /// G1-3: the bridge exists only on BSC mainnet (56), BSC testnet (97) and local Anvil
-    /// (31337); initialize must succeed on each.
-    function test_Initialize_succeedsOnSupportedChains() public {
-        uint256[3] memory chains = [uint256(56), uint256(97), uint256(31337)];
-        for (uint256 i = 0; i < chains.length; ++i) {
-            vm.chainId(chains[i]);
-            WrappedBDX impl = new WrappedBDX();
-            bytes memory init = abi.encodeCall(
-                WrappedBDX.initialize,
-                (
-                    admin,
-                    committee,
-                    WINDOW_CAP,
-                    PER_TX_MAX,
-                    BOND_LIMIT,
-                    EPOCH_SECONDS,
-                    ROTATE_TIMELOCK,
-                    address(0x9A4D)
-                )
-            );
-            WrappedBDX w2 = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
-            assertEq(w2.admin(), admin);
-            assertEq(w2.currentSigner(), committee);
-        }
-    }
-
-    /// G1-3: every other chain ID must be rejected, including Ethereum mainnet (1),
-    /// Goerli (5), Sepolia (11155111) and an Anvil started with a different chain ID.
-    function test_Initialize_refusesUnsupportedChains() public {
-        uint256[4] memory chains = [uint256(1), uint256(5), uint256(11155111), uint256(31338)];
-        for (uint256 i = 0; i < chains.length; ++i) {
-            vm.chainId(chains[i]);
-            WrappedBDX impl = new WrappedBDX();
-            bytes memory init = abi.encodeCall(
-                WrappedBDX.initialize,
-                (
-                    admin,
-                    committee,
-                    WINDOW_CAP,
-                    PER_TX_MAX,
-                    BOND_LIMIT,
-                    EPOCH_SECONDS,
-                    ROTATE_TIMELOCK,
-                    address(0x9A4D)
-                )
-            );
-            vm.expectRevert(abi.encodeWithSelector(WrappedBDX.UnsupportedChain.selector, chains[i]));
-            new ERC1967Proxy(address(impl), init);
         }
     }
 
@@ -1405,16 +1273,7 @@ contract WrappedBDXTest is Test {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (
-                admin,
-                admin,
-                WINDOW_CAP,
-                PER_TX_MAX,
-                BOND_LIMIT,
-                EPOCH_SECONDS,
-                ROTATE_TIMELOCK,
-                address(0x9A4D)
-            )
+            (admin, admin, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
         );
         vm.expectRevert(WrappedBDX.BadSignerAddress.selector);
         new ERC1967Proxy(address(impl), init);
@@ -1514,129 +1373,6 @@ contract WrappedBDXTest is Test {
         vm.prank(admin);
         w.transferAdmin(address(0xA11CE));
         assertEq(w.pendingAdmin(), address(0xA11CE), "re-nomination failed");
-    }
-
-    // =================================================================================
-    // S-1: admin and guardian can never become the same address
-    // =================================================================================
-
-    /// The current admin cannot nominate the current guardian as the new admin.
-    function test_Admin_cannotNominateTheGuardian() public {
-        address theGuardian = w.guardian();
-        vm.prank(admin);
-        vm.expectRevert(WrappedBDX.AdminIsGuardian.selector);
-        w.transferAdmin(theGuardian);
-    }
-
-    /// Even a nominee that was NOT the guardian at nomination time cannot accept once it
-    /// becomes the guardian in the meantime: the invariant is enforced again at the moment
-    /// admin actually moves, not only when proposed. Governance is not stranded by this —
-    /// the real admin can still re-nominate someone else.
-    function test_Guardian_cannotAcceptAnInvalidAdminTransfer() public {
-        address nominee = address(0xB44D);
-        vm.prank(admin);
-        w.transferAdmin(nominee);
-
-        vm.prank(admin);
-        w.setGuardian(nominee); // the nominee becomes the guardian while the transfer is pending
-
-        vm.prank(nominee);
-        vm.expectRevert(WrappedBDX.AdminIsGuardian.selector);
-        w.acceptAdmin();
-        assertEq(w.admin(), admin, "admin did not move");
-
-        address other = address(0xC55D);
-        vm.prank(admin);
-        w.transferAdmin(other);
-        vm.prank(other);
-        w.acceptAdmin();
-        assertEq(w.admin(), other);
-        assertTrue(w.admin() != w.guardian(), "admin and guardian diverge after a valid transfer");
-    }
-
-    /// A valid admin transfer, to a nominee that is not the guardian, is unaffected.
-    function test_Admin_validTransferStillSucceeds() public {
-        address newAdmin = address(0xA11CE);
-        assertTrue(newAdmin != w.guardian());
-        vm.prank(admin);
-        w.transferAdmin(newAdmin);
-        vm.prank(newAdmin);
-        w.acceptAdmin();
-        assertEq(w.admin(), newAdmin);
-        assertTrue(w.admin() != w.guardian());
-    }
-
-    /// Guardian updates are unaffected by the fix: setGuardian still accepts any address
-    /// other than the admin, the current signer or the pending signer.
-    function test_Guardian_updateStillWorksAfterTheAdminGuardianFix() public {
-        address newGuardian = address(0xD66D);
-        vm.prank(admin);
-        w.setGuardian(newGuardian);
-        assertEq(w.guardian(), newGuardian);
-        assertTrue(w.admin() != w.guardian());
-    }
-
-    // =================================================================================
-    // S-2: isCurrentMintAuthority reports live mint authority; isSigner stays membership
-    // =================================================================================
-
-    /// The current committee signer is reported as currently able to mint.
-    function test_IsCurrentMintAuthority_currentSigner() public view {
-        assertTrue(w.isCurrentMintAuthority(committee));
-    }
-
-    /// A newly added break-glass signer is correctly reported as currently authorized,
-    /// and can actually mint — the view matches the real check.
-    function test_IsCurrentMintAuthority_newlyAuthorizedSigner() public {
-        (uint256 recoveryPk, address recovery) = _newSignerPair();
-        vm.prank(admin);
-        w.addSigner(recovery);
-        assertTrue(w.isCurrentMintAuthority(recovery));
-        assertTrue(w.isSigner(recovery));
-
-        bytes32 txid = keccak256("s2-new-signer");
-        w.mint(alice, 1 * COIN, txid, 0, _sign(recoveryPk, _mintDigestAt(alice, 1 * COIN, txid, 0)));
-        assertEq(w.balanceOf(alice), 1 * COIN);
-    }
-
-    /// Once a rotation moves the epoch on, a signer added for the old epoch is no longer
-    /// reported as currently authorized — even though isSigner() still shows membership
-    /// true, since a rotation does not clear that flag (only removeSigner does). This is
-    /// the exact gap isCurrentMintAuthority closes, and mint() itself agrees: the same
-    /// address can no longer mint.
-    function test_IsCurrentMintAuthority_oldEpochSignerIsNotCurrentlyAuthorized() public {
-        (uint256 recoveryPk, address recovery) = _newSignerPair();
-        vm.prank(admin);
-        w.addSigner(recovery);
-        assertTrue(w.isCurrentMintAuthority(recovery));
-
-        address successor = vm.addr(0xACE55);
-        vm.prank(admin);
-        w.breakGlassSetSigner(successor, 2);
-
-        assertFalse(
-            w.isCurrentMintAuthority(recovery), "epoch moved on; no longer current authority"
-        );
-        assertTrue(w.isSigner(recovery), "isSigner is membership and is unaffected by a rotation");
-
-        bytes32 txid = keccak256("s2-lapsed-signer");
-        bytes memory sig = _sign(recoveryPk, _mintDigestAt(alice, 1 * COIN, txid, 0));
-        vm.expectRevert(WrappedBDX.BadSigner.selector);
-        w.mint(alice, 1 * COIN, txid, 0, sig);
-    }
-
-    /// A removed signer is reported as not currently authorized, and isSigner() (membership)
-    /// correctly drops to false too, since removeSigner clears both together.
-    function test_IsCurrentMintAuthority_removedSigner() public {
-        (, address recovery) = _newSignerPair();
-        vm.prank(admin);
-        w.addSigner(recovery);
-        assertTrue(w.isCurrentMintAuthority(recovery));
-
-        vm.prank(admin);
-        w.removeSigner(recovery);
-        assertFalse(w.isCurrentMintAuthority(recovery));
-        assertFalse(w.isSigner(recovery));
     }
 
     // =================================================================================

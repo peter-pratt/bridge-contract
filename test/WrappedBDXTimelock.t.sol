@@ -5,9 +5,7 @@ import { Test } from "forge-std/Test.sol";
 import { WrappedBDX } from "../src/WrappedBDX.sol";
 import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import { TimelockController } from "@openzeppelin/contracts/governance/TimelockController.sol";
-import {
-    UUPSUpgradeable
-} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
+import { UUPSUpgradeable } from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 
 /// Trivial V2 to prove UUPS upgrades flow through the timelock (Phase G.2).
 contract WrappedBDXTimelockV2 is WrappedBDX {
@@ -46,16 +44,7 @@ contract WrappedBDXTimelockTest is Test {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (
-                address(timelock),
-                committee,
-                WINDOW_CAP,
-                PER_TX_MAX,
-                BOND_LIMIT,
-                EPOCH_SECONDS,
-                ROTATE_TIMELOCK,
-                address(0x9A4D)
-            )
+            (address(timelock), committee, WINDOW_CAP, PER_TX_MAX, BOND_LIMIT, EPOCH_SECONDS, ROTATE_TIMELOCK, address(0x9A4D))
         );
         w = WrappedBDX(address(new ERC1967Proxy(address(impl), init)));
         vm.warp(10 * EPOCH_SECONDS + 5);
@@ -114,12 +103,8 @@ contract WrappedBDXTimelockTest is Test {
     // ---- the timelock flow lands admin actions ---------------------------------------
     function test_Timelock_setCaps_afterDelay() public {
         // Raise the bond backing then the cap (to half of it), both through the timelock.
-        _scheduleAndExecute(
-            address(w), abi.encodeCall(WrappedBDX.setBondBackingCapLimit, (BOND_LIMIT * 2))
-        );
-        _scheduleAndExecute(
-            address(w), abi.encodeCall(WrappedBDX.setCaps, (BOND_LIMIT, PER_TX_MAX))
-        );
+        _scheduleAndExecute(address(w), abi.encodeCall(WrappedBDX.setBondBackingCapLimit, (BOND_LIMIT * 2)));
+        _scheduleAndExecute(address(w), abi.encodeCall(WrappedBDX.setCaps, (BOND_LIMIT, PER_TX_MAX)));
         assertEq(w.windowMintCap(), BOND_LIMIT);
     }
 
@@ -158,9 +143,7 @@ contract WrappedBDXTimelockTest is Test {
     function test_Timelock_nonProposerCannotSchedule() public {
         vm.prank(alice);
         vm.expectRevert(); // AccessControl: missing PROPOSER_ROLE
-        timelock.schedule(
-            address(w), 0, abi.encodeCall(WrappedBDX.pause, ()), bytes32(0), bytes32(0), MIN_DELAY
-        );
+        timelock.schedule(address(w), 0, abi.encodeCall(WrappedBDX.pause, ()), bytes32(0), bytes32(0), MIN_DELAY);
     }
 
     // ---- the bond-before-caps guard fires *inside* the timelocked call ---------------

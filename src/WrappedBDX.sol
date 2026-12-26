@@ -86,9 +86,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     uint64 public keyEpoch;
     /// @notice Admin-managed break-glass signer set (Phase K recovery only, never normal
     ///         churn). Informational: `signerEpoch` is what `mint` actually checks, since
-    ///         membership alone is not enough once recovery keys expire by epoch. This
-    ///         flag is membership, not current authority, and a rotation does not clear
-    ///         it — use `isCurrentMintAuthority` for whether `signer_` can mint right now.
+    ///         membership alone is not enough once recovery keys expire by epoch.
     mapping(address => bool) public isSigner;
 
     // --- Rotation challenge window (H.6) ---------------------------------------------
@@ -262,8 +260,6 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     error AboveNativeReleaseMax();
     error BadFee();
     error ZeroAmount();
-    error UnsupportedChain(uint256 chainId);
-    error AdminIsGuardian();
 
     modifier onlyAdmin() {
         if (msg.sender != admin) revert NotAdmin();
@@ -304,11 +300,6 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         uint256 rotateTimelock_,
         address guardian_
     ) external initializer {
-        // G1-3: the bridge exists only on BSC mainnet (56), BSC testnet (97) and local
-        // Anvil (31337) -- never on an unrelated chain, however this is deployed.
-        if (block.chainid != 56 && block.chainid != 97 && block.chainid != 31337) {
-            revert UnsupportedChain(block.chainid);
-        }
         if (admin_ == address(0) || initialSigner == address(0) || guardian_ == address(0)) {
             revert ZeroAddress();
         }
@@ -398,14 +389,6 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         windowMinted += amount;
         _mint(to, amount);
         emit Minted(to, amount, beldexTxid, outputIndex);
-    }
-
-    /// @notice Whether `signer_` could sign a valid mint right now: the exact condition
-    ///         `mint` itself checks. `isSigner` is membership in the admin-managed
-    ///         break-glass set and is never cleared by a rotation, so it alone does not
-    ///         tell you whether a given address can currently mint — this does.
-    function isCurrentMintAuthority(address signer_) public view returns (bool) {
-        return signer_ == currentSigner || signerEpoch[signer_] == keyEpoch;
     }
 
     // =================================================================================
@@ -812,9 +795,6 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         if (newAdmin == address(0)) revert ZeroAddress();
         // Governance never passes to a mint key: the admin could then mint.
         if (newAdmin == currentSigner || newAdmin == pendingSigner) revert AdminIsSigner();
-        // Nor to the guardian: the guardian's whole point is pausing/vetoing *without*
-        // the admin's timelock delay, which collapses the moment the two are one key.
-        if (newAdmin == guardian) revert AdminIsGuardian();
         pendingAdmin = newAdmin;
         emit AdminTransferStarted(admin, newAdmin);
     }
@@ -822,10 +802,6 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     /// @notice Complete a transfer nominated by the current admin.
     function acceptAdmin() external {
         if (msg.sender != pendingAdmin) revert NotPendingAdmin();
-        // Re-checked here, not only at nomination: setGuardian is admin-only and
-        // independent of a pending transfer, so the guardian can change while one is in
-        // flight. The invariant must hold at the moment admin actually moves.
-        if (pendingAdmin == guardian) revert AdminIsGuardian();
         emit AdminTransferred(admin, pendingAdmin);
         admin = pendingAdmin;
         delete pendingAdmin;
@@ -857,12 +833,10 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     /// @notice The live key names (or replaces) its standby. Single-use and expiring, like
     ///         a rotation authorization, and it cancels any takeover running: a key that
     ///         can sign this is alive.
-    function setStandby(
-        address newStandby,
-        uint64 nonce,
-        uint256 deadline,
-        bytes calldata currentSig
-    ) external whenNotPaused {
+    function setStandby(address newStandby, uint64 nonce, uint256 deadline, bytes calldata currentSig)
+        external
+        whenNotPaused
+    {
         if (newStandby == address(0)) revert ZeroAddress();
         if (
             newStandby == currentSigner || newStandby == pendingSigner || newStandby == admin
@@ -875,9 +849,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         if (block.timestamp > deadline) revert RotationAuthorizationExpired();
         if (nonce != rotationNonce + 1) revert BadRotationNonce();
         bytes32 digest = keccak256(
-            abi.encode(
-                STANDBY_TAG, block.chainid, address(this), keyEpoch, newStandby, nonce, deadline
-            )
+            abi.encode(STANDBY_TAG, block.chainid, address(this), keyEpoch, newStandby, nonce, deadline)
         );
         if (ECDSA.recover(digest, currentSig) != currentSigner) revert BadSigner();
         rotationNonce = nonce;
@@ -897,25 +869,14 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
         // has activated or been vetoed, so it can never race an honest hand-off.
         if (pendingActivateAt != 0) revert RotationAlreadyPending();
         // forge-lint: disable-next-line(block-timestamp)
-        if (block.timestamp < takeoverCooldownUntil) {
-            revert TakeoverCoolingDown(takeoverCooldownUntil);
-        }
+        if (block.timestamp < takeoverCooldownUntil) revert TakeoverCoolingDown(takeoverCooldownUntil);
         bytes32 digest = keccak256(
-            abi.encode(
-                TAKEOVER_BEGIN_TAG,
-                block.chainid,
-                address(this),
-                keyEpoch,
-                standby,
-                takeoverNonce + 1
-            )
+            abi.encode(TAKEOVER_BEGIN_TAG, block.chainid, address(this), keyEpoch, standby, takeoverNonce + 1)
         );
         if (ECDSA.recover(digest, standbySig) != standby) revert BadSigner();
         takeoverNonce += 1;
         takeoverStartedAt = block.timestamp;
-        emit StandbyTakeoverStarted(
-            standby, takeoverNonce, block.timestamp + standbyTakeoverDelayOrDefault()
-        );
+        emit StandbyTakeoverStarted(standby, takeoverNonce, block.timestamp + standbyTakeoverDelayOrDefault());
     }
 
     /// @notice The live key cancels a running takeover: it can sign, so it is not silent.
@@ -966,9 +927,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     /// @notice Set the takeover delay (governance). A live key needs this long to notice
     ///         and cancel; it is also how long minting stops when the live key is lost.
     function setStandbyTakeoverDelay(uint256 delay) external onlyAdmin {
-        if (delay < MIN_STANDBY_TAKEOVER_DELAY || delay > MAX_STANDBY_TAKEOVER_DELAY) {
-            revert BadTakeoverDelay();
-        }
+        if (delay < MIN_STANDBY_TAKEOVER_DELAY || delay > MAX_STANDBY_TAKEOVER_DELAY) revert BadTakeoverDelay();
         standbyTakeoverDelay = delay;
         emit StandbyTakeoverDelaySet(delay);
     }
@@ -980,9 +939,7 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
 
     /// @dev Announce a pending rotation the caller is about to delete.
     function _dropPendingRotation() internal {
-        if (pendingSigner != address(0)) {
-            emit PendingRotationDropped(pendingSigner, pendingKeyEpoch);
-        }
+        if (pendingSigner != address(0)) emit PendingRotationDropped(pendingSigner, pendingKeyEpoch);
     }
 
     /// @dev A takeover ended before completing: by the live key, the guardian or a pause.

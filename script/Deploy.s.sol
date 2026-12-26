@@ -36,16 +36,7 @@ contract Deploy is Script {
         WrappedBDX impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(
             WrappedBDX.initialize,
-            (
-                admin,
-                initialSigner,
-                windowMintCap,
-                perTxMax,
-                bondBackingCapLimit,
-                epochSeconds,
-                rotateTimelock,
-                guardian
-            )
+            (admin, initialSigner, windowMintCap, perTxMax, bondBackingCapLimit, epochSeconds, rotateTimelock, guardian)
         );
         ERC1967Proxy proxy = new ERC1967Proxy(address(impl), init);
 

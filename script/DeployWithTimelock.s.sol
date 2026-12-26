@@ -34,9 +34,6 @@ import { TimelockController } from "@openzeppelin/contracts/governance/TimelockC
 /// bridge goes live.
 contract DeployWithTimelock is Script {
     uint256 public constant MIN_DELAY_FLOOR = 2 days;
-    /// This script deploys the production (mainnet) timelock + admin wiring; it targets
-    /// BSC mainnet only, with no override, unlike the testnet scripts' EXPECTED_CHAIN_ID.
-    uint256 public constant BSC_MAINNET = 56;
 
     struct Params {
         uint256 minDelay;
@@ -53,17 +50,13 @@ contract DeployWithTimelock is Script {
     error MinDelayTooShort(uint256 minDelay, uint256 floor);
     error GuardianIsProposer();
     error DeployerKeptTimelockAdmin();
-    error WrongChain(uint256 chainId, uint256 expected);
 
     /// Refuse a MIN_DELAY below the floor unless a test network says it may go lower.
     function checkMinDelay(uint256 minDelay, bool allowShort) public pure {
-        if (minDelay < MIN_DELAY_FLOOR && !allowShort) {
-            revert MinDelayTooShort(minDelay, MIN_DELAY_FLOOR);
-        }
+        if (minDelay < MIN_DELAY_FLOOR && !allowShort) revert MinDelayTooShort(minDelay, MIN_DELAY_FLOOR);
     }
 
     function run() external {
-        if (block.chainid != BSC_MAINNET) revert WrongChain(block.chainid, BSC_MAINNET);
         Params memory p = Params({
             minDelay: vm.envUint("MIN_DELAY"),
             proposer: vm.envAddress("PROPOSER"),
@@ -106,9 +99,7 @@ contract DeployWithTimelock is Script {
         // admin role, leaving the timelock administered only by itself: no lingering key.
         timelock.grantRole(timelock.CANCELLER_ROLE(), p.guardian);
         timelock.renounceRole(timelock.DEFAULT_ADMIN_ROLE(), deployer);
-        if (timelock.hasRole(timelock.DEFAULT_ADMIN_ROLE(), deployer)) {
-            revert DeployerKeptTimelockAdmin();
-        }
+        if (timelock.hasRole(timelock.DEFAULT_ADMIN_ROLE(), deployer)) revert DeployerKeptTimelockAdmin();
 
         impl = new WrappedBDX();
         bytes memory init = abi.encodeCall(

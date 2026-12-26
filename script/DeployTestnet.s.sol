@@ -78,11 +78,7 @@ contract DeployTestnet is Script {
     }
 
     /// Where the deployer's next two creations land: the implementation, then the proxy.
-    function predict(address deployer, uint64 nonce)
-        public
-        pure
-        returns (address impl, address proxy)
-    {
+    function predict(address deployer, uint64 nonce) public pure returns (address impl, address proxy) {
         impl = vm.computeCreateAddress(deployer, nonce);
         proxy = vm.computeCreateAddress(deployer, nonce + 1);
     }
@@ -106,18 +102,13 @@ contract DeployTestnet is Script {
         console2.log("WrappedBDX impl    :", address(impl));
         console2.log("impl code hash     :", vm.toString(address(impl).codehash));
         console2.log("deployer (admin)   :", deployer);
-        if (p.admin != deployer) {
-            console2.log("pending admin      :", p.admin, "(must call acceptAdmin)");
-        }
+        if (p.admin != deployer) console2.log("pending admin      :", p.admin, "(must call acceptAdmin)");
         console2.log("all checks passed");
     }
 
     /// The deployment itself, callable from a test. `deployer` is the account sending these
     /// calls; it is the admin until ADMIN accepts.
-    function deploy(Params memory p, address deployer)
-        public
-        returns (WrappedBDX impl, ERC1967Proxy proxy)
-    {
+    function deploy(Params memory p, address deployer) public returns (WrappedBDX impl, ERC1967Proxy proxy) {
         // The contract refuses some of these too; refusing before the first transaction means
         // a bad setting never leaves a deployed but unusable proxy behind.
         if (p.guardian == deployer || p.guardian == p.admin || p.guardian == p.initialSigner) {
@@ -151,16 +142,11 @@ contract DeployTestnet is Script {
     /// Read every role and setting back from the chain; revert naming the first difference.
     function check(address proxy, address impl, address deployer, Params memory p) public view {
         WrappedBDX w = WrappedBDX(proxy);
-        _eq(
-            address(uint160(uint256(vm.load(proxy, IMPLEMENTATION_SLOT)))),
-            impl,
-            "implementation slot"
-        );
+        _eq(address(uint160(uint256(vm.load(proxy, IMPLEMENTATION_SLOT)))), impl, "implementation slot");
         if (impl.code.length == 0) revert Mismatch("implementation has no code");
 
         // Roles. The admin is the deployer with ADMIN nominated, or ADMIN once it has accepted.
-        bool nominated = w.admin() == deployer
-            && w.pendingAdmin() == (p.admin == deployer ? address(0) : p.admin);
+        bool nominated = w.admin() == deployer && w.pendingAdmin() == (p.admin == deployer ? address(0) : p.admin);
         bool accepted = w.admin() == p.admin && w.pendingAdmin() == address(0);
         if (!nominated && !accepted) revert Mismatch("admin / pendingAdmin");
         _eq(w.guardian(), p.guardian, "guardian");
@@ -184,9 +170,7 @@ contract DeployTestnet is Script {
         _eq(w.epochSeconds(), p.epochSeconds, "epochSeconds");
         _eq(w.rotateTimelock(), p.rotateTimelock, "rotateTimelock");
         _eq(w.standbyTakeoverDelayOrDefault(), p.takeoverDelay, "standbyTakeoverDelay");
-        if (!w.beldexNetworkConfigured() || w.beldexNetwork() != BELDEX_TESTNET) {
-            revert Mismatch("beldexNetwork");
-        }
+        if (!w.beldexNetworkConfigured() || w.beldexNetwork() != BELDEX_TESTNET) revert Mismatch("beldexNetwork");
         _eq(w.redemptionFee(), p.redemptionFee, "redemptionFee");
         _eq(w.minRedeemAmount(), p.minRedeemAmount, "minRedeemAmount");
 
