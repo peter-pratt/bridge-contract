@@ -857,19 +857,12 @@ contract WrappedBDX is Initializable, ERC20Upgradeable, PausableUpgradeable, UUP
     /// @notice The live key names (or replaces) its standby. Single-use and expiring, like
     ///         a rotation authorization, and it cancels any takeover running: a key that
     ///         can sign this is alive.
-<<<<<<< HEAD
     function setStandby(
         address newStandby,
         uint64 nonce,
         uint256 deadline,
         bytes calldata currentSig
     ) external whenNotPaused {
-=======
-    function setStandby(address newStandby, uint64 nonce, uint256 deadline, bytes calldata currentSig)
-        external
-        whenNotPaused
-     {
->>>>>>> 70e9f4f (Update bridge contract changes)
         if (newStandby == address(0)) revert ZeroAddress();
         if (
             newStandby == currentSigner || newStandby == pendingSigner || newStandby == admin
